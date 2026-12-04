@@ -723,9 +723,18 @@ export async function importFile(file, { quota = FALLBACK_QUOTA_BYTES } = {}) {
     lastPlayed: Date.now(),
   };
 
+  let blobToStore = file;
+  try {
+    if (typeof file.arrayBuffer === 'function') {
+      blobToStore = new Blob([await file.arrayBuffer()], { type: record.type });
+    }
+  } catch {
+    blobToStore = file;
+  }
+
   await new Promise((resolve, reject) => {
     const t = tx(db, [STORE_BLOB, STORE_META], 'readwrite');
-    t.objectStore(STORE_BLOB).put(file, record.id);
+    t.objectStore(STORE_BLOB).put(blobToStore, record.id);
     t.objectStore(STORE_META).put(record);
     t.oncomplete = () => resolve();
     t.onerror = () => reject(t.error);

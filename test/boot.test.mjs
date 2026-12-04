@@ -213,6 +213,9 @@ await test("lyrics.js keeps #lyricDialArc steady (no pulsing), aligns English su
   assert.equal(api.coverUrl("javascript:alert(1)"), "", "coverUrl must reject javascript: URIs");
   assert.equal(api.coverUrl("data:text/html,<script>alert(1)</script>"), "", "coverUrl must reject non-image data: URIs");
   assert.match(api.coverUrl("https://y.gtimg.cn/music/photo_new/T002R500x500M0000039MnYb0qxYhV.jpg", 512), /T002R300x300M000/, "QQ coverUrl must normalize to T002R300x300M000 to avoid 404s and share search cache");
+  api.setMemberToken("secret-member-token");
+  assert.equal(api.coverUrl("https://p1.music.126.net/cover.jpg", 512).includes("token="), false, "coverUrl must not expose bearer tokens on /api/image URLs");
+  api.setMemberToken("");
   lyricsMod.stop();
 
   // Verify chartList and queueList in main.js both expose Heart (收藏) buttons,

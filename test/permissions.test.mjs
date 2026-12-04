@@ -196,7 +196,7 @@ async function call(state, path, { method = 'GET', token, body } = {}) {
     waitUntil: () => {},
   });
   const json = await res.json().catch(() => ({}));
-  return { status: res.status, json };
+  return { status: res.status, json, headers: res.headers };
 }
 
 /* --------------------------------- tests ---------------------------------- */
@@ -1075,6 +1075,113 @@ await test("serveTrack validates malformed/out-of-bounds Range headers (416) and
     () => ingestTrack(env, { id: "999", url: "http://127.0.0.1:8080/secret.mp3" }),
     /不支持的入库音源目标地址/
   );
+});
+
+await test("Security regressions: /api/image blocks SVG XSS & SSRF redirects, /api/stream blocks redirects, /api/lxtest?probe= requires owner public URL, and /api/members/redeem rate limits", async () => {
+  const realFetchNow = globalThis.fetch;
+  try {
+    // 1. /api/image: known music CDN allows raster JPEG with sandbox CSP; rejects SVG & 302-to-private SSRF; non-whitelist requires auth
+    globalThis.fetch = async (url) => {
+      const s = String(url);
+      if (s.includes("svg-payload.jpg")) {
+        return new Response("<svg onload=alert(1)></svg>", {
+          status: 200,
+          headers: { "content-type": "image/svg+xml" },
+        });
+      }
+      if (s.includes("redir-private.jpg")) {
+        return new Response("", {
+          status: 302,
+          headers: { location: "http://127.0.0.1:8080/internal" },
+        });
+      }
+      if (s.includes("valid-cover.jpg")) {
+        return new Response(new Uint8Array([0xff, 0xd8, 0xff, 0xd9]), {
+          status: 200,
+          headers: { "content-type": "image/jpeg" },
+        });
+      }
+      if (s.includes("redir-audio")) {
+        return new Response("", {
+          status: 302,
+          headers: { location: "http://169.254.169.254/latest/meta-data/" },
+        });
+      }
+      return new Response("<html>not media</html>", {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      });
+    };
+
+    const state = freshState();
+
+    const svgRes = await call(state, `image?url=${encodeURIComponent("https://p1.music.126.net/svg-payload.jpg")}`);
+    assert.equal(svgRes.status, 415, "relayImage must reject SVG payloads (415)");
+
+    const redirImgRes = await call(state, `image?url=${encodeURIComponent("https://p1.music.126.net/redir-private.jpg")}`);
+    assert.equal(redirImgRes.status, 400, "relayImage must reject 302 redirects to loopback/private IPs");
+
+    const okImgRes = await call(state, `image?url=${encodeURIComponent("https://p1.music.126.net/valid-cover.jpg")}`);
+    assert.equal(okImgRes.status, 200);
+    assert.equal(okImgRes.headers.get("content-security-policy"), "default-src 'none'; sandbox");
+    assert.equal(okImgRes.headers.get("x-content-type-options"), "nosniff");
+
+    const anonNonCdn = await call(state, `image?url=${encodeURIComponent("https://evil.example.org/valid-cover.jpg")}`);
+    assert.equal(anonNonCdn.status, 401, "non-music external hosts on /api/image must require member login when members exist");
+
+    const memberNonCdn = await call(state, `image?url=${encodeURIComponent("https://evil.example.org/valid-cover.jpg")}`, {
+      token: "member-token",
+    });
+    assert.equal(memberNonCdn.status, 200);
+
+    // 2. /api/stream: blocks 302 redirect to metadata/private IP & rejects text/html
+    const redirAudioRes = await call(state, `stream?url=${encodeURIComponent("https://cdn.example.com/redir-audio.mp3")}`, {
+      token: "member-token",
+    });
+    assert.equal(redirAudioRes.status, 400, "relayAudio must reject 302 redirects to private/metadata IPs");
+
+    const htmlAudioRes = await call(state, `stream?url=${encodeURIComponent("https://cdn.example.com/page.mp3")}`, {
+      token: "member-token",
+    });
+    assert.equal(htmlAudioRes.status, 415, "relayAudio must reject HTML responses");
+
+    // 3. /api/lxtest?probe=: blocked for regular members (403) and blocks private URLs for owner (400)
+    const memberProbe = await call(state, `lxtest?probe=${encodeURIComponent("https://api.example.com")}`, {
+      token: "member-token",
+    });
+    assert.equal(memberProbe.status, 403, "lxtest?probe= must require Owner");
+
+    const ownerPrivateProbe = await call(state, `lxtest?probe=${encodeURIComponent("http://127.0.0.1:8787")}`, {
+      token: "owner-token",
+    });
+    assert.equal(ownerPrivateProbe.status, 400, "lxtest?probe= must reject private/loopback URLs");
+
+    // 4. /api/members/redeem rate limit (429 after 6 bad attempts from same IP)
+    let got429 = false;
+    for (let i = 0; i < 8; i++) {
+      const req = new Request("https://vplayer.test/api/members/redeem", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "cf-connecting-ip": "203.0.113.99",
+        },
+        body: JSON.stringify({ code: "BAD-CODE", name: "attacker" }),
+      });
+      const r = await onRequest({
+        request: req,
+        env: makeEnv(state),
+        params: { path: ["members", "redeem"] },
+        waitUntil: () => {},
+      });
+      if (r.status === 429) {
+        got429 = true;
+        break;
+      }
+    }
+    assert.equal(got429, true, "POST /api/members/redeem must return 429 after repeated failed attempts");
+  } finally {
+    globalThis.fetch = realFetchNow;
+  }
 });
 
 /* --------------------------------- report --------------------------------- */

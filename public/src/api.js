@@ -540,7 +540,7 @@ export function coverUrl(url, size = 512) {
   } else if (/gtimg\.cn/.test(clean)) {
     clean = clean.replace(/T002R\d+x\d+M000/i, 'T002R300x300M000');
   }
-  return withToken(`/api/image?url=${encodeURIComponent(clean)}`);
+  return `/api/image?url=${encodeURIComponent(clean)}`;
 }
 
 /* ---------------------------------- lyrics --------------------------------- */

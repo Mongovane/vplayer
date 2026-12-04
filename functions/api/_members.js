@@ -317,6 +317,57 @@ export async function patchFavorites(env, memberId, { add = [], remove = [], rem
   return { added: (add || []).length, removed: (remove || []).length };
 }
 
+const AUTH_WINDOW_MS = 10 * 60 * 1000;
+const AUTH_MAX_FAILURES = 6;
+const AUTH_LOCK_BASE_MS = 60 * 1000;
+const authAttempts = new Map();
+
+function clientIpFromRequest(request) {
+  const cfIp = request.headers.get('cf-connecting-ip');
+  if (cfIp) return cfIp.trim();
+  const xff = request.headers.get('x-forwarded-for');
+  if (xff) return xff.split(',')[0].trim();
+  return 'local';
+}
+
+function checkAuthRateLimit(request, action) {
+  const key = `${action}:${clientIpFromRequest(request)}`;
+  const t = now();
+  const rec = authAttempts.get(key);
+  if (!rec) return { key, blockedSec: 0 };
+  if (rec.blockedUntil > t) {
+    return { key, blockedSec: Math.max(1, Math.ceil((rec.blockedUntil - t) / 1000)) };
+  }
+  if (t - rec.firstAt > AUTH_WINDOW_MS) {
+    authAttempts.delete(key);
+  }
+  return { key, blockedSec: 0 };
+}
+
+function recordAuthFailure(key) {
+  const t = now();
+  if (authAttempts.size > 2048) {
+    for (const [k, v] of authAttempts) {
+      if (t - v.firstAt > AUTH_WINDOW_MS && v.blockedUntil <= t) authAttempts.delete(k);
+      if (authAttempts.size <= 1024) break;
+    }
+  }
+  const prev = authAttempts.get(key);
+  const rec = prev && t - prev.firstAt <= AUTH_WINDOW_MS
+    ? prev
+    : { count: 0, firstAt: t, blockedUntil: 0 };
+  rec.count += 1;
+  if (rec.count >= AUTH_MAX_FAILURES) {
+    const exp = Math.min(4, rec.count - AUTH_MAX_FAILURES);
+    rec.blockedUntil = t + AUTH_LOCK_BASE_MS * (2 ** exp);
+  }
+  authAttempts.set(key, rec);
+}
+
+function clearAuthFailures(key) {
+  authAttempts.delete(key);
+}
+
 export async function membersRoute(context, rest, json, fail) {
   const { request, env } = context;
   const sub = rest[0] || '';
@@ -325,22 +376,34 @@ export async function membersRoute(context, rest, json, fail) {
 
   // --- Public: redeem an invite, no token needed ---
   if (sub === 'redeem' && request.method === 'POST') {
+    const rate = checkAuthRateLimit(request, 'redeem');
+    if (rate.blockedSec > 0) {
+      return fail(`尝试过于频繁，请 ${rate.blockedSec} 秒后再试`, 429);
+    }
     const body = await request.json().catch(() => ({}));
     try {
       const member = await redeemInvite(env, body.code, body.name);
+      clearAuthFailures(rate.key);
       return json({ ok: true, member });
     } catch (err) {
+      recordAuthFailure(rate.key);
       return fail(err.message, 400);
     }
   }
 
   // --- Owner bootstrap with the secret ---
   if (sub === 'bootstrap' && request.method === 'POST') {
+    const rate = checkAuthRateLimit(request, 'bootstrap');
+    if (rate.blockedSec > 0) {
+      return fail(`密钥验证失败次数过多，请 ${rate.blockedSec} 秒后再试`, 429);
+    }
     const body = await request.json().catch(() => ({}));
     try {
       const owner = await bootstrapOwner(env, body.secret, body.name);
+      clearAuthFailures(rate.key);
       return json({ ok: true, member: owner });
     } catch (err) {
+      recordAuthFailure(rate.key);
       return fail(err.message, 403);
     }
   }

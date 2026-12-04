@@ -1,4 +1,4 @@
-// build: lanyard-mingpai-v167
+// build: lanyard-mingpai-v168
 /**
  * sw.js
  *
@@ -16,8 +16,9 @@
  *     because Range requests and a Cache Storage entry do not mix
  */
 
-const CACHE = 'vplayer-runtime-v167';
-const COVER_CACHE = 'vplayer-covers-v1';
+const CACHE = 'vplayer-runtime-v168';
+const COVER_CACHE = 'vplayer-covers-v2';
+const MAX_COVER_ENTRIES = 240;
 const SHELL = [
   '/',
   '/index.html',
@@ -31,6 +32,7 @@ const SHELL = [
   '/img/vane-maskable-512.png',
   '/vendor/three/three.module.min.js',
   '/vendor/three/three.core.js',
+  '/src/boot-ios.js',
   '/src/main.js',
   '/src/store.js',
   '/src/api.js',
@@ -64,7 +66,11 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     (async () => {
       const names = await caches.keys();
-      await Promise.all(names.filter((n) => n.startsWith('vplayer-runtime-') && n !== CACHE).map((n) => caches.delete(n)));
+      await Promise.all(
+        names
+          .filter((n) => (n.startsWith('vplayer-runtime-') && n !== CACHE) || n === 'vplayer-covers-v1')
+          .map((n) => caches.delete(n))
+      );
       if (self.registration.navigationPreload) {
         await self.registration.navigationPreload.enable();
       }
@@ -86,18 +92,45 @@ async function handleNavigation(event) {
   }
 }
 
+async function pruneCoverCache(cache) {
+  try {
+    const keys = await cache.keys();
+    if (keys.length <= MAX_COVER_ENTRIES) return;
+    const excess = keys.length - MAX_COVER_ENTRIES;
+    await Promise.all(keys.slice(0, excess).map((k) => cache.delete(k)));
+  } catch {
+    /* ignore cover eviction errors */
+  }
+}
+
+/**
+ * Normalize code-asset cache keys by stripping `?v=` build parameters so
+ * precached `/styles/vane.css` and versioned `/styles/vane.css?v=v168` never
+ * occupy duplicate Cache Storage entries.
+ */
+function canonicalCodeKey(request) {
+  try {
+    const u = new URL(request.url);
+    u.searchParams.delete('v');
+    return u.toString();
+  } catch {
+    return request;
+  }
+}
+
 /**
  * Fresh if the network answers (bypassing HTTP disk cache), cached if it does not.
  * Used for css and js so a deploy takes effect immediately on reload.
  */
 async function networkFirst(request) {
   const cache = await caches.open(CACHE);
+  const key = canonicalCodeKey(request);
   try {
     const res = await fetch(request, { cache: 'no-store' });
-    if (res.ok) cache.put(request, res.clone());
+    if (res.ok) cache.put(key, res.clone());
     return res;
   } catch {
-    const hit = (await cache.match(request)) || (await cache.match(request, { ignoreSearch: true }));
+    const hit = (await cache.match(key)) || (await cache.match(request, { ignoreSearch: true }));
     return hit || Response.error();
   }
 }
@@ -150,10 +183,18 @@ self.addEventListener('fetch', (event) => {
         keyUrl.searchParams.delete('token');
         const cacheKey = keyUrl.toString();
         const hit = await cache.match(cacheKey);
-        if (hit) return hit;
+        if (hit) {
+          const hitCt = (hit.headers.get('content-type') || '').toLowerCase();
+          if (!hitCt.includes('svg') && !hitCt.includes('html')) return hit;
+          await cache.delete(cacheKey).catch(() => {});
+        }
         try {
           const res = await fetch(request);
-          if (res.ok) cache.put(cacheKey, res.clone());
+          const ct = (res.headers.get('content-type') || '').toLowerCase();
+          if (res.ok && !ct.includes('svg') && !ct.includes('html')) {
+            await cache.put(cacheKey, res.clone());
+            event.waitUntil(pruneCoverCache(cache));
+          }
           return res;
         } catch {
           return caches.match('/img/vane-512.png') || Response.error();

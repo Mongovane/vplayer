@@ -281,6 +281,23 @@ const el = {
 
 /* ------------------------------- installation ------------------------------- */
 
+const IS_IOS_PLATFORM =
+  /iPhone|iPad|iPod/i.test(navigator.userAgent || '') ||
+  (/Macintosh/i.test(navigator.userAgent || '') && navigator.maxTouchPoints > 1);
+
+function syncDocumentThemeMeta(isPassSkin, paperColor = '#f8f3f4') {
+  if (typeof document === 'undefined') return;
+  const scheme = isPassSkin ? 'light' : 'dark';
+  const themeColor = isPassSkin ? paperColor : '#06090c';
+  const statusStyle = isPassSkin ? 'default' : 'black-translucent';
+  const schemeMeta = document.querySelector('meta[name="color-scheme"]');
+  if (schemeMeta) schemeMeta.setAttribute('content', scheme);
+  const themeMeta = document.querySelector('meta[name="theme-color"]');
+  if (themeMeta) themeMeta.setAttribute('content', themeColor);
+  const statusMeta = document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');
+  if (statusMeta) statusMeta.setAttribute('content', statusStyle);
+}
+
 /**
  * Chromium fires beforeinstallprompt and lets us defer it; iOS fires nothing and
  * has no API, so the button only appears where it can actually do something.
@@ -3926,6 +3943,9 @@ function applyCrewStageTheme(meta) {
     el.stageLanyard.style.setProperty('--crew-brand', brand);
     el.stageLanyard.style.setProperty('--crew-paper', paper);
   }
+  if (mainStageMode === 'lanyard') {
+    syncDocumentThemeMeta(true, paper);
+  }
 }
 
 function buildLiveStagePassMeta(themeId = activeCrewChar) {
@@ -4043,9 +4063,12 @@ function syncMainStagePass() {
 function setMainStageMode(mode) {
   mainStageMode = mode === 'dial' ? 'dial' : 'lanyard';
   try { localStorage.setItem('vplayer:stageMode', mainStageMode); } catch {}
+  const isPassSkin = mainStageMode === 'lanyard';
   if (document.documentElement) {
-    document.documentElement.dataset.passSkin = String(mainStageMode === 'lanyard');
+    document.documentElement.dataset.passSkin = String(isPassSkin);
   }
+  const preset = AI_CREW_CHARACTERS[activeCrewChar] || AI_CREW_CHARACTERS.crimson;
+  syncDocumentThemeMeta(isPassSkin, preset.paperColor || '#f8f3f4');
   if (el.stageBox) {
     el.stageBox.dataset.stageMode = mainStageMode;
   }
@@ -4062,6 +4085,9 @@ function setMainStageMode(mode) {
 }
 
 function playTearSound() {
+  // iOS WebKit shares hardware audio routing across AudioContext and <audio>;
+  // creating an ephemeral AudioContext mid-playback risks ducking or cutting sound.
+  if (IS_IOS_PLATFORM) return;
   try {
     const Ctx = window.AudioContext || window.webkitAudioContext;
     if (!Ctx) return;
@@ -4655,37 +4681,87 @@ function bindEvents() {
   el.postcardScrim.addEventListener('click', (e) => {
     if (e.target === el.postcardScrim) closeScrim(el.postcardScrim);
   });
-  el.postcardSaveBtn.addEventListener('click', () => {
+  const canvasToBlob = (canvas) =>
+    new Promise((resolve) => {
+      if (canvas?.toBlob) {
+        canvas.toBlob((blob) => resolve(blob || null), 'image/png');
+        return;
+      }
+      resolve(null);
+    });
+
+  const shareCanvasImage = async () => {
+    if (postcardViewMode === 'ticket') paintTornLyricTicketCanvas(lastPostcardMeta);
+    const t = currentPlayingTrack();
+    const prefix = postcardViewMode === 'ticket' ? 'vane-ticket' : 'vane-lyric';
+    const fileName = `${prefix}-${(t?.name || 'card').replace(/\s+/g, '_')}.png`;
+    const blob = await canvasToBlob(el.postcardCanvas);
+    if (!blob) return false;
+    const file = new File([blob], fileName, { type: 'image/png' });
+    const shareData = {
+      title: t?.name || 'VPlayer · Vane',
+      text: `${t?.name || ''} · ${t?.artist || ''}`,
+      files: [file],
+    };
+    if (navigator.share && (!navigator.canShare || navigator.canShare({ files: [file] }))) {
+      await navigator.share(shareData);
+      return true;
+    }
+    return false;
+  };
+
+  el.postcardSaveBtn.addEventListener('click', async () => {
     try {
       if (postcardViewMode === 'ticket') paintTornLyricTicketCanvas(lastPostcardMeta);
       const t = currentPlayingTrack();
       const prefix = postcardViewMode === 'ticket' ? 'vane-ticket' : 'vane-lyric';
+      const fileName = `${prefix}-${(t?.name || 'card').replace(/\s+/g, '_')}.png`;
+
+      // iOS Safari & Standalone PWA ignore `<a download>` for data URLs or trap users on an isolated image view.
+      if (IS_IOS_PLATFORM) {
+        try {
+          if (await shareCanvasImage()) return;
+        } catch (err) {
+          if (err?.name === 'AbortError') return;
+        }
+        if (postcardViewMode === '3d') {
+          toast('请切换至「歌词海图签」并长按图片，或点击「系统分享 → 存储图像」');
+        } else {
+          toast('请点击「系统分享」并选择「存储图像」保存到相册');
+        }
+        return;
+      }
+
+      const blob = await canvasToBlob(el.postcardCanvas);
       const a = document.createElement('a');
-      a.download = `${prefix}-${(t?.name || 'card').replace(/\s+/g, '_')}.png`;
-      a.href = el.postcardCanvas.toDataURL('image/png');
-      a.click();
+      a.download = fileName;
+      if (blob) {
+        const objUrl = URL.createObjectURL(blob);
+        a.href = objUrl;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(objUrl), 5000);
+      } else {
+        a.href = el.postcardCanvas.toDataURL('image/png');
+        a.click();
+      }
       toast(postcardViewMode === 'ticket' ? '已保存撕下的歌词票' : '已保存歌词海图签');
     } catch {
-      toast('长按图片可直接保存', 'error');
+      toast('保存失败，请尝试「系统分享」或截图保存', 'error');
     }
   });
-  el.postcardShareBtn.addEventListener('click', () => {
+  el.postcardShareBtn.addEventListener('click', async () => {
     if (!navigator.share || !el.postcardCanvas.toBlob) {
       el.postcardSaveBtn.click();
       return;
     }
-    el.postcardCanvas.toBlob(async (blob) => {
-      if (!blob) return;
-      const t = currentPlayingTrack();
-      const file = new File([blob], 'vane-lyric.png', { type: 'image/png' });
-      try {
-        await navigator.share({
-          title: t?.name || 'VPlayer · Vane',
-          text: `${t?.name || ''} · ${t?.artist || ''}`,
-          files: [file],
-        });
-      } catch {}
-    }, 'image/png');
+    try {
+      const ok = await shareCanvasImage();
+      if (!ok) el.postcardSaveBtn.click();
+    } catch (err) {
+      if (err?.name !== 'AbortError') {
+        el.postcardSaveBtn.click();
+      }
+    }
   });
 
   el.upNextClearBtn.addEventListener('click', () => {
@@ -6814,6 +6890,7 @@ function bindEvents() {
   {
     let baseAppH = 0;
     let baseVpOffset = 0;
+    let lastIsLandscape = null;
     const isTextInput = (node) =>
       Boolean(node && node.tagName === 'INPUT' && node.type !== 'file' && node.type !== 'checkbox' && node.type !== 'radio');
 
@@ -6830,20 +6907,39 @@ function bindEvents() {
       const docEl = document.documentElement;
       const ih = window.innerHeight || 0;
       const iw = window.innerWidth || 0;
+      const isLandscape = iw > ih;
+      if (lastIsLandscape !== null && isLandscape !== lastIsLandscape) {
+        baseAppH = 0;
+        baseVpOffset = 0;
+      }
+      lastIsLandscape = isLandscape;
+
       const sw = window.screen ? window.screen.width : 0;
       const sh = window.screen ? window.screen.height : 0;
       const screenH = iw <= ih ? Math.max(sw, sh) : Math.min(sw, sh);
       const screenW = iw <= ih ? Math.min(sw, sh) : Math.max(sw, sh);
       const vv = window.visualViewport;
       const activeInput = isTextInput(document.activeElement);
-      const fullRefH = baseAppH || screenH || ih;
+      const standalone =
+        window.navigator.standalone === true ||
+        Boolean(window.matchMedia?.('(display-mode: standalone)')?.matches);
+      const isCoarseTouch =
+        IS_IOS_PLATFORM ||
+        Boolean(window.matchMedia?.('(pointer: coarse)')?.matches) ||
+        (navigator.maxTouchPoints || 0) > 0;
+      const fullRefH = baseAppH || ih;
       const vvH = vv ? vv.height : ih;
-      const kbOpen = activeInput || vvH < fullRefH * 0.82 || (screenH > 0 && ih < screenH - 140);
+      const shrinkDetected = Boolean(
+        isCoarseTouch &&
+          vv &&
+          ((ih > 0 && vvH < ih * 0.78) || (baseAppH > 0 && fullRefH > 0 && vvH < fullRefH * 0.78))
+      );
+      const kbOpen = Boolean(isCoarseTouch && (activeInput || shrinkDetected));
 
       if (!kbOpen) {
         let appH = ih;
         let vpOffset = 0;
-        if (screenH > ih && Math.abs(iw - screenW) <= 12 && screenH - ih <= 120) {
+        if (standalone && IS_IOS_PLATFORM && screenH > ih && Math.abs(iw - screenW) <= 12 && screenH - ih <= 120) {
           appH = screenH;
           vpOffset = screenH - ih;
         }
@@ -6863,10 +6959,23 @@ function bindEvents() {
       docEl.style.setProperty('--vv-top', `${Math.round(vv ? vv.offsetTop : 0)}px`);
     };
 
+    const resetOrientationBase = () => {
+      baseAppH = 0;
+      baseVpOffset = 0;
+      setTimeout(syncViewport, 80);
+      setTimeout(syncViewport, 280);
+    };
+    window.addEventListener('orientationchange', resetOrientationBase, { passive: true });
+    window.screen?.orientation?.addEventListener?.('change', resetOrientationBase, { passive: true });
+
     // Pre-position .panel.card into the top safe viewport BEFORE iOS computes keyboard scroll offset
     const preEnterKeyboard = (e) => {
       const t = e.target;
-      if (isTextInput(t) && t.closest('#panel')) {
+      const isCoarseTouch =
+        IS_IOS_PLATFORM ||
+        Boolean(window.matchMedia?.('(pointer: coarse)')?.matches) ||
+        (navigator.maxTouchPoints || 0) > 0;
+      if (isCoarseTouch && isTextInput(t) && t.closest('#panel')) {
         document.documentElement.classList.add('kb-open');
         lockScrollOrigin();
       }
@@ -7142,7 +7251,7 @@ async function boot() {
     raisePanel(true);
   }
 
-  const APP_BUILD_VER_EARLY = 'V167';
+  const APP_BUILD_VER_EARLY = 'V168';
   const verBadgeEarly = document.querySelector('#settingsScrim .vr');
   if (verBadgeEarly) {
     verBadgeEarly.textContent = `VANE · ${APP_BUILD_VER_EARLY}`;
@@ -7266,7 +7375,7 @@ async function boot() {
   // Look for library additions at launch and whenever the app comes back into
   // view. This calls /api/library, which is free — it reads D1, not the metered
   // upstream — so it can be done casually.
-  const APP_BUILD_VER = 'V167';
+  const APP_BUILD_VER = 'V168';
   const verBadge = document.querySelector('#settingsScrim .vr');
   if (verBadge) {
     verBadge.textContent = `VANE · ${APP_BUILD_VER}`;
@@ -7308,7 +7417,7 @@ async function boot() {
       }
       location.reload();
     });
-    navigator.serviceWorker.register('/sw.js?v=v167', { updateViaCache: 'none' }).then((reg) => {
+    navigator.serviceWorker.register('/sw.js?v=v168', { updateViaCache: 'none' }).then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
   }

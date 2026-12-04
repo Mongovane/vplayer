@@ -53,6 +53,7 @@ const LX_CODES = {
 const JSON_HEADERS = {
   'content-type': 'application/json; charset=utf-8',
   'cache-control': 'no-store',
+  'x-content-type-options': 'nosniff',
 };
 
 const CN_IP_HEADERS = {
@@ -2484,6 +2485,92 @@ function refererForHost(urlObj) {
   return urlObj.origin;
 }
 
+const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+const KNOWN_COVER_HOST_SUFFIXES = [
+  'music.126.net',
+  '126.net',
+  'gtimg.cn',
+  'gtimg.com',
+  'y.qq.com',
+  'kugou.com',
+  'kuwo.cn',
+  'migu.cn',
+  'qianqian.com',
+  'chksz.com',
+  'qhimg.com',
+  'bdstatic.com',
+];
+
+function isKnownCoverHost(hostname) {
+  const h = String(hostname || '').toLowerCase().replace(/\.$/, '');
+  return KNOWN_COVER_HOST_SUFFIXES.some((suf) => h === suf || h.endsWith(`.${suf}`));
+}
+
+/**
+ * Fetch an external public URL while manually validating every redirect hop
+ * against private/loopback/internal IP rules to block 302-redirect SSRF.
+ */
+async function fetchPublicSafe(startUrl, init = {}, maxRedirects = 3) {
+  let currentUrl = startUrl;
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    if (!/^https?:$/.test(currentUrl.protocol) || isPrivateHost(currentUrl.hostname)) {
+      return { ok: false, response: fail('不支持的目标地址', 400) };
+    }
+    const headers = new Headers(init.headers || {});
+    if (!headers.has('user-agent')) headers.set('user-agent', 'Mozilla/5.0');
+    headers.set('referer', refererForHost(currentUrl));
+    const res = await fetch(currentUrl.toString(), {
+      ...init,
+      headers,
+      redirect: 'manual',
+    });
+    if (res.status >= 300 && res.status < 400) {
+      res.body?.cancel?.().catch?.(() => {});
+      const loc = res.headers.get('location');
+      if (!loc) return { ok: false, response: fail('上游重定向缺少目标地址', 502) };
+      if (hop >= maxRedirects) return { ok: false, response: fail('上游重定向次数过多', 502) };
+      try {
+        currentUrl = new URL(loc, currentUrl);
+      } catch {
+        return { ok: false, response: fail('上游重定向地址非法', 400) };
+      }
+      continue;
+    }
+    return { ok: true, response: res, finalUrl: currentUrl };
+  }
+  return { ok: false, response: fail('上游重定向次数过多', 502) };
+}
+
+async function readBoundedBytes(body, maxBytes) {
+  if (!body) return new Uint8Array(0);
+  const reader = body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value && value.byteLength) {
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch?.(() => {});
+          return null;
+        }
+        chunks.push(value);
+      }
+    }
+  } catch {
+    return null;
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return merged;
+}
+
 /** Range-aware relay. The body is streamed, never buffered, so seeking works. */
 async function relayAudio(request, target) {
   let url;
@@ -2498,19 +2585,25 @@ async function relayAudio(request, target) {
   const headers = new Headers();
   const range = request.headers.get('range');
   if (range) headers.set('range', range);
-  headers.set('user-agent', 'Mozilla/5.0');
-  headers.set('referer', refererForHost(url));
 
-  const res = await fetch(url.toString(), { headers, redirect: 'follow' });
+  const fetched = await fetchPublicSafe(url, { headers, signal: request.signal }, 3);
+  if (!fetched.ok) return fetched.response;
+  const res = fetched.response;
+
+  const rawCt = (res.headers.get('content-type') || '').toLowerCase();
+  if (/^(text\/html|application\/xhtml|image\/svg|application\/(?:x-)?javascript|text\/javascript|text\/xml|application\/xml)/i.test(rawCt)) {
+    res.body?.cancel?.().catch?.(() => {});
+    return fail('上游返回非音频内容类型', 415);
+  }
+
   const out = new Headers();
   for (const k of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'etag', 'last-modified']) {
     const v = res.headers.get(k);
     if (v) out.set(k, v);
   }
   if (!out.has('accept-ranges')) out.set('accept-ranges', 'bytes');
-  const rawCt = (out.get('content-type') || '').toLowerCase();
   if (!rawCt || rawCt === 'application/octet-stream' || rawCt === 'binary/octet-stream') {
-    const p = url.pathname.toLowerCase();
+    const p = fetched.finalUrl.pathname.toLowerCase();
     out.set(
       'content-type',
       p.endsWith('.flac') ? 'audio/flac' :
@@ -2519,6 +2612,7 @@ async function relayAudio(request, target) {
       p.endsWith('.wav') ? 'audio/wav' : 'audio/mpeg'
     );
   }
+  out.set('x-content-type-options', 'nosniff');
   out.set('content-disposition', 'inline');
   out.set('cache-control', 'private, max-age=600');
   return new Response(res.body, { status: res.status, headers: out });
@@ -2535,27 +2629,67 @@ async function relayImage(ctx, target) {
   if (!/^https?:$/.test(url.protocol) || isPrivateHost(url.hostname)) {
     return fail('image 需要合法的公网 http/https url 参数', 400);
   }
-  const key = new Request(`https://cover.cache/${encodeURIComponent(url.toString())}`);
-  const cache = caches.default;
-  const hit = await cache.match(key);
+
+  // Non-music external cover URLs require an authenticated member session when
+  // membership is enabled, preventing anonymous CDN/bandwidth proxy abuse.
+  if (!isKnownCoverHost(url.hostname) && ctx.env && membersReady(ctx.env)) {
+    const anyMember = await ctx.env.DB.prepare('SELECT 1 FROM members LIMIT 1').first().catch(() => null);
+    if (anyMember) {
+      const member = ctx.request ? await memberFromRequest(ctx.env, ctx.request) : null;
+      if (!member) return fail('非白名单封面地址需要登录访问', 401);
+    }
+  }
+
+  const key = new Request(`https://cover.cache/v2/${encodeURIComponent(url.toString())}`);
+  const cache = typeof caches !== 'undefined' ? caches.default : null;
+  const hit = cache ? await cache.match(key) : null;
   if (hit) return hit;
 
-  const res = await fetch(url.toString(), {
-    headers: { 'user-agent': 'Mozilla/5.0', referer: refererForHost(url) },
-  });
-  if (!res.ok) return fail('封面拉取失败', res.status);
-  const out = new Response(res.body, {
+  const fetched = await fetchPublicSafe(
+    url,
+    { headers: { 'user-agent': 'Mozilla/5.0' }, signal: ctx.request?.signal },
+    3
+  );
+  if (!fetched.ok) return fetched.response;
+  const res = fetched.response;
+  if (!res.ok) {
+    res.body?.cancel?.().catch?.(() => {});
+    return fail('封面拉取失败', res.status);
+  }
+
+  const upstreamCt = (res.headers.get('content-type') || '').trim().toLowerCase();
+  if (/(svg|html|xml|script)/i.test(upstreamCt)) {
+    res.body?.cancel?.().catch?.(() => {});
+    return fail('不支持的封面图片类型', 415);
+  }
+  const safeCtMatch = upstreamCt.match(/^image\/(jpeg|png|webp|gif|avif)/i);
+  if (upstreamCt && !safeCtMatch && !/^application\/octet-stream|^binary\/octet-stream/i.test(upstreamCt)) {
+    res.body?.cancel?.().catch?.(() => {});
+    return fail('上游返回非位图封面格式', 415);
+  }
+
+  const declaredLen = Number(res.headers.get('content-length')) || 0;
+  if (declaredLen > MAX_IMAGE_BYTES) {
+    res.body?.cancel?.().catch?.(() => {});
+    return fail('封面图片体积超过 8 MB 限制', 413);
+  }
+  const bytes = await readBoundedBytes(res.body, MAX_IMAGE_BYTES);
+  if (bytes === null) {
+    return fail('封面图片读取失败或超过 8 MB 限制', 413);
+  }
+
+  const finalCt = safeCtMatch ? `image/${safeCtMatch[1].toLowerCase()}` : 'image/jpeg';
+  const out = new Response(bytes, {
     status: 200,
     headers: {
-      'content-type': /^image\/(jpeg|png|webp|gif|avif|svg\+xml)/i.test(res.headers.get('content-type') || '')
-        ? res.headers.get('content-type')
-        : 'image/jpeg',
+      'content-type': finalCt,
+      'content-security-policy': "default-src 'none'; sandbox",
       'x-content-type-options': 'nosniff',
       'cache-control': 'public, max-age=2592000, immutable',
       'access-control-allow-origin': '*',
     },
   });
-  ctx.waitUntil(cache.put(key, out.clone()));
+  if (cache && ctx.waitUntil) ctx.waitUntil(cache.put(key, out.clone()));
   return out;
 }
 
@@ -2854,7 +2988,7 @@ export async function onRequest(context) {
     }
 
     if (route === 'stream') return await relayAudio(request, q.get('url'));
-    if (route === 'image') return await relayImage({ waitUntil }, q.get('url'));
+    if (route === 'image') return await relayImage({ waitUntil, env, request }, q.get('url'));
 
     // Test every backend in the fallback pool against a platform-compatible song,
     // plus optional end-to-end full-pipeline verification (`?deep=1`) across Search + Lyric + Playback/Ingest.
@@ -2867,8 +3001,25 @@ export async function onRequest(context) {
 
       const probeBase = q.get('probe');
       if (probeBase) {
+        if (membersReady(env)) {
+          const anyMember = await env.DB.prepare('SELECT 1 FROM members LIMIT 1').first().catch(() => null);
+          if (anyMember) {
+            const caller = await memberFromRequest(env, request);
+            if (!caller) return fail('需要登录', 401);
+            if (!caller.is_owner) return fail('仅站长可探测自定义节点', 403);
+          }
+        }
+        let probeUrl;
+        try {
+          probeUrl = new URL(probeBase);
+        } catch {
+          return fail('probe 需要合法的 URL', 400);
+        }
+        if (!/^https?:$/.test(probeUrl.protocol) || isPrivateHost(probeUrl.hostname)) {
+          return fail('probe 仅支持公网 http/https 地址', 400);
+        }
         const key = q.get('key') || '';
-        const base = probeBase.replace(/\/+$/, '');
+        const base = probeUrl.toString().replace(/\/+$/, '');
         const shapes = [
           `${base}/lxmusic/url/${src}/${songId}/${quality}`,
           `${base}/url/${src}/${songId}/${quality}`,
@@ -2884,6 +3035,7 @@ export async function onRequest(context) {
                 'user-agent': 'lx-music-request/2.0.0',
                 ...(key ? { 'x-request-key': key } : {}),
               },
+              redirect: 'manual',
               signal: request.signal,
             });
             const text = await res.text().catch(() => '');

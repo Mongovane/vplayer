@@ -1,3 +1,9 @@
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: same-origin
+  X-Frame-Options: DENY
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob: data: https: http:; connect-src 'self' https: http: blob: data:; font-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'
+
 /
   Cache-Control: no-cache, no-store, must-revalidate
 

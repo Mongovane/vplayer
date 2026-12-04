@@ -183,18 +183,40 @@ export async function ingestTrack(env, resolved, signal) {
   } catch {
     throw new Error('无效的入库音源地址');
   }
-  if (!/^https?:$/i.test(parsedUrl.protocol) || isPrivateAudioHost(parsedUrl.hostname)) {
-    throw new Error('不支持的入库音源目标地址');
+  let currentUrl = parsedUrl;
+  let res = null;
+  for (let hop = 0; hop <= 3; hop++) {
+    if (!/^https?:$/i.test(currentUrl.protocol) || isPrivateAudioHost(currentUrl.hostname)) {
+      throw new Error('不支持的入库音源目标地址');
+    }
+    res = await fetch(currentUrl.toString(), {
+      signal,
+      headers: {
+        'user-agent': 'Mozilla/5.0',
+        referer: refererForAudioHost(currentUrl),
+      },
+      redirect: 'manual',
+    });
+    if (res.status >= 300 && res.status < 400) {
+      res.body?.cancel?.().catch?.(() => {});
+      const loc = res.headers.get('location');
+      if (!loc) throw new Error('入库音源重定向缺少目标地址');
+      if (hop >= 3) throw new Error('入库音源重定向次数过多');
+      try {
+        currentUrl = new URL(loc, currentUrl);
+      } catch {
+        throw new Error('无效的入库音源重定向地址');
+      }
+      continue;
+    }
+    break;
   }
-  const res = await fetch(parsedUrl.toString(), {
-    signal,
-    headers: {
-      'user-agent': 'Mozilla/5.0',
-      referer: refererForAudioHost(parsedUrl),
-    },
-    redirect: 'follow',
-  });
-  if (!res.ok || !res.body) throw new Error(`音源返回 ${res.status}，无法入库`);
+  if (!res || !res.ok || !res.body) throw new Error(`音源返回 ${res?.status ?? 502}，无法入库`);
+  const upstreamCt = (res.headers.get('content-type') || '').toLowerCase();
+  if (/^(text\/html|application\/xhtml|image\/svg|application\/(?:x-)?javascript|text\/javascript)/i.test(upstreamCt)) {
+    res.body?.cancel?.().catch?.(() => {});
+    throw new Error('上游返回非音频内容类型，拒绝入库');
+  }
 
   const declared = Number(res.headers.get('content-length')) || 0;
   if (declared > MAX_TRACK_BYTES) {

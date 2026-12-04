@@ -2483,6 +2483,7 @@ export async function mountLanyard(container, initialOptions = {}) {
         hintPill.hidden = false;
       } else {
         hintPill.hidden = true;
+        hintPill.classList.remove('is-detent');
       }
     }
   };
@@ -2914,6 +2915,14 @@ export async function mountLanyard(container, initialOptions = {}) {
     );
   };
 
+  const triggerDetentFeedback = (ms) => {
+    try { navigator.vibrate?.(ms); } catch {}
+    if (!hintPill) return;
+    hintPill.classList.remove('is-detent');
+    void hintPill.offsetWidth;
+    hintPill.classList.add('is-detent');
+  };
+
   const PULL_TOGGLE_PX = 56;
   const PULL_TEAR_PX = 118;
 
@@ -2983,18 +2992,19 @@ export async function mountLanyard(container, initialOptions = {}) {
       const canPull = Boolean(settings.onPullToggle);
       const canTear = Boolean(settings.onTearTicket);
       if (canFling && Math.abs(dxPx) > 48 && Math.abs(dxPx) > Math.abs(dyPx) * 1.1) {
+        if (!gestureHint) triggerDetentFeedback(8);
         gestureHint = dxPx < 0 ? '⟪ 松手切下一首' : '松手切上一首 ⟫';
         sim.grab.pullStage = 0;
       } else if (canTear && dyPx > PULL_TEAR_PX && Math.abs(dxPx) < 64) {
         if (sim.grab.pullStage !== 2) {
           sim.grab.pullStage = 2;
-          try { navigator.vibrate?.(12); } catch {}
+          triggerDetentFeedback(12);
         }
         gestureHint = '⇣ 松手撕下当前歌词票';
       } else if (canPull && dyPx > PULL_TOGGLE_PX && Math.abs(dxPx) < 52) {
         if (sim.grab.pullStage === 0) {
           sim.grab.pullStage = 1;
-          try { navigator.vibrate?.(6); } catch {}
+          triggerDetentFeedback(6);
         } else {
           sim.grab.pullStage = 1;
         }
@@ -3121,8 +3131,10 @@ export async function mountLanyard(container, initialOptions = {}) {
   }
 
   const resize = () => {
-    const cw = Math.max(240, container.clientWidth || 310);
-    const ch = Math.max(280, container.clientHeight || 360);
+    const rawW = container.clientWidth || 0;
+    const rawH = container.clientHeight || 0;
+    const cw = Math.max(240, rawW || 310);
+    const ch = Math.max(280, rawH || 360);
     const dpr = Math.min((typeof window !== 'undefined' && window.devicePixelRatio) || 1, 2);
     view.width = cw;
     view.height = ch;
@@ -3134,7 +3146,20 @@ export async function mountLanyard(container, initialOptions = {}) {
       stageCanvas.width = Math.round(cw * dpr);
       stageCanvas.height = Math.round(ch * dpr);
     }
+    if (rawW > 0 && rawH > 0) {
+      const rect = container.getBoundingClientRect?.();
+      if (rect && rect.width > 0 && rect.height > 0 && typeof window !== 'undefined') {
+        const vh = window.innerHeight || 9999;
+        const vw = window.innerWidth || 9999;
+        inViewport = rect.bottom > 0 && rect.right > 0 && rect.top < vh && rect.left < vw;
+      } else {
+        inViewport = true;
+      }
+    }
     apply();
+    if (rawW > 0 && rawH > 0 && isActive()) {
+      start();
+    }
   };
 
   const resizeObserver =
