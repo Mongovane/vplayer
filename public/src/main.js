@@ -277,6 +277,13 @@ const el = {
   stageLanyardHost: $('stageLanyardHost'),
   dialWrapBox: $('dialWrapBox'),
   dialToPassBtn: $('dialToPassBtn'),
+  volBtn: $('volBtn'),
+  volBtnIcon: $('volBtnIcon'),
+  volPop: $('volPop'),
+  volMuteBtn: $('volMuteBtn'),
+  volPopIcon: $('volPopIcon'),
+  volRange: $('volRange'),
+  volVal: $('volVal'),
 };
 
 /* ------------------------------- installation ------------------------------- */
@@ -455,20 +462,35 @@ function syncRailCurrent() {
   });
 }
 
+function highlightQueueRow(index) {
+  if (index < 0) return;
+  const trigger = () => {
+    const row = $('queueSizer')?.querySelector?.(`.row[data-index="${index}"]`);
+    if (!row) return false;
+    row.classList.remove('is-spotlit');
+    void row.offsetWidth;
+    row.classList.add('is-spotlit');
+    return true;
+  };
+  if (!trigger()) {
+    setTimeout(trigger, 140);
+  }
+}
+
 function locateCurrentInQueue(behavior = 'auto') {
   const cur = store.get().index;
   if (cur < 0) return;
   queueList.scrollTo(cur, behavior);
-  if (typeof requestAnimationFrame === 'function') {
+  if (behavior === 'auto' && typeof requestAnimationFrame === 'function') {
     requestAnimationFrame(() => {
       if (store.get().view === 'queue' && store.get().index >= 0) {
-        queueList.scrollTo(store.get().index, behavior);
+        queueList.scrollTo(store.get().index, 'auto');
       }
     });
   }
 }
 
-function showView(name) {
+function showView(name, { locate = true } = {}) {
   if (!VIEWS.includes(name)) name = 'queue';
   for (const v of VIEWS) {
     $(`view${v[0].toUpperCase()}${v.slice(1)}`).hidden = v !== name;
@@ -479,7 +501,7 @@ function showView(name) {
   syncRailCurrent();
   if (name === 'queue') {
     queueList.render(true);
-    locateCurrentInQueue('auto');
+    if (locate) locateCurrentInQueue('auto');
   }
   if (name === 'search') searchList.render(true);
   if (name === 'library') showLibrarySection();
@@ -3148,6 +3170,31 @@ function openQualityPop() {
   el.qualityChip.setAttribute('aria-expanded', 'true');
 }
 
+let lastAudibleVol = 1;
+function paintVolume() {
+  const vol = Math.max(0, Math.min(1, Number(store.get().volume ?? 1)));
+  if (vol > 0.01) lastAudibleVol = vol;
+  const pct = Math.round(vol * 100);
+  const iconRef = pct === 0 ? '#i-volume-x' : '#i-volume';
+  if (el.volBtnIcon) el.volBtnIcon.setAttribute('href', iconRef);
+  if (el.volPopIcon) el.volPopIcon.setAttribute('href', iconRef);
+  if (el.volRange && Number(el.volRange.value) !== pct) el.volRange.value = String(pct);
+  if (el.volVal) el.volVal.textContent = `${pct}%`;
+  if (el.volBtn) el.volBtn.classList.toggle('is-on', pct === 0);
+}
+
+function openVolPop() {
+  if (!el.qualityPop.hidden) closeQualityPop();
+  paintVolume();
+  el.volPop.hidden = false;
+  el.volBtn.setAttribute('aria-expanded', 'true');
+}
+
+function closeVolPop() {
+  el.volPop.hidden = true;
+  el.volBtn.setAttribute('aria-expanded', 'false');
+}
+
 function closeQualityPop() {
   el.qualityPop.hidden = true;
   el.qualityChip.setAttribute('aria-expanded', 'false');
@@ -3325,6 +3372,10 @@ function bindKeys() {
         document.documentElement.classList.add('kb-open'); el.searchInput.focus?.({ preventScroll: true });
         break;
       case 'Escape': {
+        if (!el.volPop.hidden) {
+          closeVolPop();
+          break;
+        }
         if (!el.qualityPop.hidden) {
           closeQualityPop();
           break;
@@ -3962,8 +4013,12 @@ function buildLiveStagePassMeta(themeId = activeCrewChar) {
     const firstSung = lines.findIndex((ln) => ln?.words && !isCredit(ln.words));
     if (firstSung >= 0) idx = firstSung;
   }
-  const mainLine = lines[idx]?.words || (t?.name ? `正在播放 · ${t.name}` : '左右甩动铭牌切歌 · 下拉挂绳播放或暂停');
-  const subLine = lines[idx]?.trans || lines[idx + 1]?.words || '轻点铭牌翻面查看实时词谱 · 双击红心收藏';
+  const mainLine = lines[idx]?.words || (t?.name ? `${t.name}` : 'VANE AUDIO PASS');
+  const subLine =
+    lines[idx]?.trans ||
+    lines[idx + 1]?.words ||
+    [t?.artist, t?.album].filter(Boolean).join(' · ') ||
+    '';
   const surrounding = [];
   for (let i = idx; i < Math.min(lines.length, idx + 4); i++) {
     if (lines[i]?.words) surrounding.push(lines[i].words);
@@ -3997,7 +4052,7 @@ function buildLiveStagePassMeta(themeId = activeCrewChar) {
       `QUEUE ${(s.tracks || []).length}`,
       `FAV ${(s.favorites || []).length}`,
     ],
-    footerTag: 'FLING TO SKIP · PULL TO PLAY · TAP TO FLIP',
+    footerTag: 'ANGLE CARRIES TIME',
     serialLine: `VANE AUDIO PASS · ${preset.serial}`,
   };
 }
@@ -4868,9 +4923,24 @@ function bindEvents() {
   });
 
   el.stationRead.addEventListener('click', () => {
+    const s = store.get();
+    if (!s.tracks.length) {
+      raisePanel(true);
+      showView('search');
+      el.searchInput.focus?.({ preventScroll: true });
+      return;
+    }
+    const wasQueue = s.view === 'queue';
     raisePanel(true);
-    showView('queue');
-    if (store.get().index >= 0) queueList.scrollTo(store.get().index, 'smooth');
+    if (!wasQueue) showView('queue', { locate: false });
+    if (s.index >= 0) {
+      queueList.scrollTo(s.index, 'smooth');
+      requestAnimationFrame(() => highlightQueueRow(s.index));
+      const cur = currentPlayingTrack();
+      if (!isNarrow() && cur?.name) {
+        toast(`已定位 · ${cur.name}`);
+      }
+    }
   });
 
   // Both routes to close: the scrim behind the card, and clicking anywhere on
@@ -5972,11 +6042,28 @@ function bindEvents() {
 
   el.qualityChip.addEventListener('click', (e) => {
     e.stopPropagation();
+    if (!el.volPop.hidden) closeVolPop();
     if (el.qualityPop.hidden) openQualityPop();
     else closeQualityPop();
   });
+  el.volBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (el.volPop.hidden) openVolPop();
+    else closeVolPop();
+  });
+  el.volRange.addEventListener('input', () => {
+    const v = Math.max(0, Math.min(100, Number(el.volRange.value) || 0)) / 100;
+    engine.setVolume(v);
+    paintVolume();
+  });
+  el.volMuteBtn.addEventListener('click', () => {
+    const cur = store.get().volume ?? 1;
+    engine.setVolume(cur > 0.01 ? 0 : (lastAudibleVol > 0.05 ? lastAudibleVol : 1));
+    paintVolume();
+  });
   document.addEventListener('click', (e) => {
     if (!el.qualityPop.hidden && !el.qualityPop.contains(e.target)) closeQualityPop();
+    if (!el.volPop.hidden && !el.volPop.contains(e.target) && !el.volBtn.contains(e.target)) closeVolPop();
   });
 
   // ---- Batch import ----
@@ -7108,6 +7195,7 @@ function bindStore() {
     }
   });
   store.on(['tracks', 'playlistName', 'upNext'], deferred(paintContext));
+  store.on(['volume'], paintVolume);
 
   // A favourite is captured from a search row, which may carry no artwork at
   // all — covers for QQ and KuGou only exist once a track is resolved. When
@@ -7238,6 +7326,7 @@ async function boot() {
   setSearchNote('搜点什么', '歌名、歌手，或者直接粘一个歌曲 ID');
   showLibrarySection('fav');
   paintTransport();
+  paintVolume();
 
   // Shared links: ?playlist= / ?song= / ?q=
   const params = new URLSearchParams(location.search);
@@ -7251,7 +7340,7 @@ async function boot() {
     raisePanel(true);
   }
 
-  const APP_BUILD_VER_EARLY = 'V169';
+  const APP_BUILD_VER_EARLY = 'V170';
   const verBadgeEarly = document.querySelector('#settingsScrim .vr');
   if (verBadgeEarly) {
     verBadgeEarly.textContent = `VANE · ${APP_BUILD_VER_EARLY}`;
@@ -7375,7 +7464,7 @@ async function boot() {
   // Look for library additions at launch and whenever the app comes back into
   // view. This calls /api/library, which is free — it reads D1, not the metered
   // upstream — so it can be done casually.
-  const APP_BUILD_VER = 'V169';
+  const APP_BUILD_VER = 'V170';
   const verBadge = document.querySelector('#settingsScrim .vr');
   if (verBadge) {
     verBadge.textContent = `VANE · ${APP_BUILD_VER}`;
@@ -7417,7 +7506,7 @@ async function boot() {
       }
       location.reload();
     });
-    navigator.serviceWorker.register('/sw.js?v=v169', { updateViaCache: 'none' }).then((reg) => {
+    navigator.serviceWorker.register('/sw.js?v=v170', { updateViaCache: 'none' }).then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
   }

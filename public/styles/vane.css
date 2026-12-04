@@ -6491,35 +6491,58 @@ html[data-pass-skin="true"] #settingsScrim.ov {
   .shell {
     padding: 0 24px 0 !important;
   }
+  .mast.top {
+    padding: 10px 4px 0 8px !important;
+  }
+  #stationRead.pill {
+    flex: 0 1 auto !important;
+    min-width: 190px;
+    max-width: min(44vw, 440px) !important;
+    margin-inline: auto !important;
+    padding: 6px 18px !important;
+  }
   .deck {
     flex: 1 1 auto !important;
     min-height: 0 !important;
     align-items: stretch !important;
-    padding-bottom: var(--gap-4) !important;
+    padding-bottom: 10px !important;
   }
   .station {
     height: 100% !important;
     min-height: 0 !important;
     max-height: 820px;
     align-self: center;
-    justify-content: center !important;
-    gap: 10px !important;
+    justify-content: space-between !important;
+    gap: 6px !important;
+    padding: 4px 0 6px !important;
   }
   .stage {
     flex: 1 1 auto !important;
     width: 100% !important;
-    min-height: clamp(220px, 40dvh, 460px) !important;
+    min-height: clamp(190px, 35dvh, 420px) !important;
   }
   .stage-lanyard {
-    min-height: clamp(220px, 40dvh, 460px) !important;
+    min-height: clamp(190px, 35dvh, 420px) !important;
   }
   .tbar {
     width: 100% !important;
     max-width: 440px !important;
   }
+  html[data-pass-skin="true"] .transport .tbtn.tbtn--primary.pp {
+    width: 58px !important;
+    height: 58px !important;
+  }
   html[data-pass-skin="true"] .rail.strip.glass-icons {
     width: 100% !important;
-    margin: 4px 0 0 !important;
+    margin: 2px 0 0 !important;
+    padding: 4px 8px 2px !important;
+  }
+}
+
+@media (max-width: 900px) and (pointer: coarse) {
+  .desktop-only-sep,
+  #volBtn {
+    display: none !important;
   }
 }
 
@@ -6566,6 +6589,7 @@ html[data-pass-skin="true"] .mark__word {
 }
 
 html[data-pass-skin="true"] #stationRead.pill {
+  cursor: pointer;
   background: rgba(255, 255, 255, 0.78) !important;
   border: 1px solid color-mix(in srgb, var(--crew-brand, #b9343c) 18%, rgba(39, 23, 27, 0.08)) !important;
   color: var(--crew-ink, #27171b) !important;
@@ -6573,6 +6597,16 @@ html[data-pass-skin="true"] #stationRead.pill {
   padding: 4px 12px !important;
   font-weight: 600 !important;
   box-shadow: 0 4px 12px -4px rgba(39, 23, 27, 0.08) !important;
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.14s ease, box-shadow 0.16s ease !important;
+}
+html[data-pass-skin="true"] #stationRead.pill:hover {
+  background: rgba(255, 255, 255, 0.96) !important;
+  border-color: color-mix(in srgb, var(--crew-brand, #b9343c) 48%, transparent) !important;
+  color: var(--crew-brand, #b9343c) !important;
+  box-shadow: 0 6px 18px -6px color-mix(in srgb, var(--crew-brand, #b9343c) 28%, transparent) !important;
+}
+html[data-pass-skin="true"] #stationRead.pill:active {
+  transform: scale(0.97);
 }
 
 html[data-pass-skin="true"] .mast.top .iconbtn {
@@ -6887,6 +6921,34 @@ html[data-pass-skin="true"] .pop {
   color: var(--crew-ink, #27171b) !important;
   border: 1px solid color-mix(in srgb, var(--crew-brand, #b9343c) 22%, rgba(39, 23, 27, 0.1)) !important;
   box-shadow: 0 20px 50px -12px rgba(39, 23, 27, 0.24) !important;
+}
+
+.pop .vol-pop__btn {
+  display: grid !important;
+  grid-template-columns: none !important;
+  place-items: center !important;
+  width: 32px !important;
+  height: 32px !important;
+  padding: 0 !important;
+  border-radius: 50% !important;
+}
+html[data-pass-skin="true"] .pop .vol-pop__btn {
+  color: var(--crew-ink, #27171b);
+  background: rgba(39, 23, 27, 0.06);
+}
+html[data-pass-skin="true"] .pop .vol-pop__btn:hover {
+  color: var(--crew-brand, #b9343c);
+  background: color-mix(in srgb, var(--crew-brand, #b9343c) 12%, transparent);
+}
+html[data-pass-skin="true"] .vol-pop input[type='range'] {
+  accent-color: var(--crew-brand, #b9343c);
+}
+html[data-pass-skin="true"] .vol-pop__val {
+  color: var(--crew-brand, #b9343c);
+  font-weight: 700;
+}
+html[data-pass-skin="true"] .vol-pop__note {
+  color: color-mix(in srgb, var(--crew-ink, #27171b) 56%, transparent);
 }
 
 html[data-pass-skin="true"] .pop__opt[aria-checked="true"] {
@@ -7296,6 +7358,13 @@ html[data-pass-skin="true"] .panel.card .empty.em {
   color: var(--crew-ink, #27171b) !important;
 }
 
+html[data-pass-skin="true"] .panel.card .scroller {
+  padding-top: 4px !important;
+  padding-bottom: 6px !important;
+  -webkit-mask-image: linear-gradient(180deg, transparent 0px, #000 10px, #000 calc(100% - 10px), transparent 100%);
+  mask-image: linear-gradient(180deg, transparent 0px, #000 10px, #000 calc(100% - 10px), transparent 100%);
+}
+
 html[data-pass-skin="true"] .panel.card .field--search,
 html[data-pass-skin="true"] .panel.card .toolbar--filter .field,
 html[data-pass-skin="true"] .panel.card #queueImportBar .field {
@@ -7341,6 +7410,19 @@ html[data-pass-skin="true"] .panel.card .row.r.is-current .row__name,
 html[data-pass-skin="true"] .panel.card .row.r.is-current .row__ord.rk {
   color: var(--crew-brand, #b9343c) !important;
   font-weight: 700 !important;
+}
+
+.panel.card .row.r.is-spotlit {
+  animation: vp-row-spotlight 1050ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes vp-row-spotlight {
+  0% {
+    background: color-mix(in srgb, var(--crew-brand, #b9343c) 24%, transparent);
+    box-shadow: inset 4px 0 0 var(--crew-brand, #b9343c);
+  }
+  100% {
+    background: color-mix(in srgb, var(--crew-brand, #b9343c) 10%, transparent);
+  }
 }
 
 /* 9. Interactive Tear-Off Lyric Ticket Stub (#postcardTicketWrap) */

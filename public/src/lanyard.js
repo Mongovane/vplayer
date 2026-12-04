@@ -1131,15 +1131,17 @@ export function paintVPlayerPassCard(canvas, side, meta = {}, coverImage = null,
     ctx.restore();
 
     ctx.textAlign = 'left';
+    const subQuote = meta.tlyric ? fitCardText(ctx, meta.tlyric, boxW - w * 0.08) : '';
     ctx.fillStyle = darkFront ? '#f1f5f9' : '#18181b';
     ctx.font = `700 ${Math.round(w * 0.038)}px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif`;
-    const qMainFit = fitCardText(ctx, meta.lyric || '左右甩动铭牌切歌 · 下拉挂绳播放或暂停', boxW - w * 0.11);
-    ctx.fillText(`“${qMainFit}”`, boxX + w * 0.038, boxY + boxH * 0.56);
+    const qMainFit = fitCardText(ctx, meta.lyric || 'VANE AUDIO PASS', boxW - w * 0.11);
+    ctx.fillText(`“${qMainFit}”`, boxX + w * 0.038, boxY + boxH * (subQuote ? 0.56 : 0.66));
 
-    ctx.fillStyle = darkFront ? '#cbd5e1' : '#52525b';
-    ctx.font = `600 ${Math.round(w * 0.03)}px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif`;
-    const qSubFit = fitCardText(ctx, meta.tlyric || '轻点铭牌翻面查看实时歌词 · 双击红心收藏', boxW - w * 0.08);
-    ctx.fillText(qSubFit, boxX + w * 0.038, boxY + boxH * 0.84);
+    if (subQuote) {
+      ctx.fillStyle = darkFront ? '#cbd5e1' : '#52525b';
+      ctx.font = `600 ${Math.round(w * 0.03)}px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif`;
+      ctx.fillText(subQuote, boxX + w * 0.038, boxY + boxH * 0.84);
+    }
 
     // 6. Bottom Barcode & Serial Footer
     const bcX = w * 0.078;
@@ -1168,7 +1170,7 @@ export function paintVPlayerPassCard(canvas, side, meta = {}, coverImage = null,
     ctx.fillStyle = brandColor;
     ctx.font = `700 ${Math.round(w * 0.024)}px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif`;
     ctx.fillText(
-      fitCardText(ctx, meta.footerTag || '左右甩牌切歌 · 下拉播放 · 轻点翻面', w * 0.92 - serialX),
+      fitCardText(ctx, meta.footerTag || 'ANGLE CARRIES TIME', w * 0.92 - serialX),
       serialX,
       bcY + bcH * 0.86
     );
