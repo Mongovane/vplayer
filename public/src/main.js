@@ -12,7 +12,7 @@ import * as dial from './dial.js';
 import * as lyrics from './lyrics.js';
 import * as offline from './offline.js';
 import { TrackList } from './list.js';
-import { mountLanyard, paintVPlayerPassCard, AI_CREW_CHARACTERS } from './lanyard.js';
+import { mountLanyard, paintVPlayerPassCard, AI_CREW_CHARACTERS, FINISHES } from './lanyard.js';
 import { initGlassIcons } from './glass-icons.js';
 
 /**
@@ -272,6 +272,7 @@ const el = {
   stageBox: $('stageBox'),
   stageLanyard: $('stageLanyard'),
   stageThemePick: $('stageThemePick'),
+  stageFinishBtn: $('stageFinishBtn'),
   stageModeToggle: $('stageModeToggle'),
   stageLanyardHost: $('stageLanyardHost'),
   dialWrapBox: $('dialWrapBox'),
@@ -495,6 +496,7 @@ function raisePanel(up) {
   document.querySelector('.shell')?.classList.toggle('dim', up);
   document.body.style.overflow = up ? 'hidden' : '';
   syncRailCurrent();
+  syncMainStageLanyardActivity();
   if (up && store.get().view === 'queue') {
     queueList.render(true);
     locateCurrentInQueue('auto');
@@ -3165,6 +3167,7 @@ async function selectQuality(level) {
 
 function openScrim(scrim) {
   scrim.classList.add('is-open');
+  syncMainStageLanyardActivity();
   scrim.querySelector('input, button')?.focus?.({ preventScroll: true });
 }
 let stopSettingsPoll = () => {};
@@ -3183,6 +3186,7 @@ function closeScrim(scrim) {
   scrim.classList.remove('is-open');
   if (scrim === el.settingsScrim) stopSettingsPoll();
   if (scrim === el.postcardScrim) destroyPostcardLanyard();
+  syncMainStageLanyardActivity();
 }
 
 /* ------------------------------- panel gesture ------------------------------ */
@@ -3233,6 +3237,7 @@ function openLyrics() {
   el.lyricOverlay.classList.add('is-open');
   el.lyricOverlay.setAttribute('aria-hidden', 'false');
   syncRailCurrent();
+  syncMainStageLanyardActivity();
   document.body.style.overflow = 'hidden';
   // Set the cover as backdrop — even without a cover the bg is --ink.
   el.lyricInfo.textContent = t ? `${t.name} · ${t.artist}` : '';
@@ -3255,6 +3260,7 @@ function closeLyrics() {
   el.lyricOverlay.classList.remove('is-open');
   el.lyricOverlay.setAttribute('aria-hidden', 'true');
   syncRailCurrent();
+  syncMainStageLanyardActivity();
   if (!el.panel.classList.contains('is-up')) {
     document.body.style.overflow = '';
   }
@@ -3848,6 +3854,29 @@ let activeCrewChar = localStorage.getItem('vplayer:passTheme') || 'crimson';
 let postcardCrewChar = localStorage.getItem('vplayer:identityTheme') || activeCrewChar;
 let mainStageLanyard = null;
 let mainStageMode = localStorage.getItem('vplayer:stageMode') || 'lanyard';
+const storedFinish = localStorage.getItem('vplayer:passFinish');
+let activePassFinish = FINISHES[storedFinish] ? storedFinish : 'glossy';
+
+function syncStageFinishButton() {
+  if (!el.stageFinishBtn) return;
+  el.stageFinishBtn.textContent = (FINISHES[activePassFinish] || FINISHES.glossy).label;
+}
+
+function isMainStageObscured() {
+  if (mainStageMode !== 'lanyard') return true;
+  if (el.lyricOverlay?.classList.contains('is-open')) return true;
+  if (el.panel?.classList.contains('is-up') && isNarrow()) return true;
+  if (el.loginGate && !el.loginGate.hidden) return true;
+  return [el.settingsScrim, el.postcardScrim, $('ingestScrim'), $('verScrim')].some((x) =>
+    x?.classList?.contains('is-open')
+  );
+}
+
+function syncMainStageLanyardActivity() {
+  if (!mainStageLanyard) return;
+  if (isMainStageObscured()) mainStageLanyard.pause?.();
+  else mainStageLanyard.resume?.();
+}
 
 function syncCrewCharButtons(themeKey) {
   const preset = AI_CREW_CHARACTERS[themeKey] || AI_CREW_CHARACTERS.crimson;
@@ -3958,12 +3987,13 @@ function syncMainStagePass() {
   const meta = buildLiveStagePassMeta(activeCrewChar);
   applyCrewStageTheme(meta);
   const t = currentPlayingTrack();
-  const coverUrl = t?.cover ? api.coverUrl(t.cover, 320) : undefined;
+  const coverUrl = t?.cover ? api.coverUrl(t.cover, 512) : undefined;
+  syncStageFinishButton();
   if (!mainStageLanyard) {
     mountLanyard(el.stageLanyardHost, {
       frontImage: coverUrl,
       backImage: coverUrl,
-      finish: 'glossy',
+      finish: activePassFinish,
       strapColor: meta.themeColor,
       metal: 'silver',
       size: 0.76,
@@ -3998,6 +4028,7 @@ function syncMainStagePass() {
         return;
       }
       mainStageLanyard = ctrl;
+      syncMainStageLanyardActivity();
     }).catch(() => {});
   } else {
     mainStageLanyard.update({
@@ -4025,6 +4056,7 @@ function setMainStageMode(mode) {
       mainStageLanyard.destroy();
       mainStageLanyard = null;
     }
+    dockInstance?.refresh?.();
     dial.wake();
   }
 }
@@ -4298,7 +4330,7 @@ function setPostcardViewMode(mode, meta = lastPostcardMeta, coverUrl = lastPostc
       mountLanyard(el.postcardLanyardStage, {
         frontImage: lastPostcardCover,
         backImage: lastPostcardCover,
-        finish: 'glossy',
+        finish: activePassFinish,
         strapColor,
         metal: lastPostcardMetal || 'silver',
         cardMeta: lastPostcardMeta,
@@ -4529,6 +4561,15 @@ function bindEvents() {
     syncCrewCharButtons(picked);
     applyCrewStageTheme({ themeId: picked });
     syncMainStagePass();
+  });
+  el.stageFinishBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (!mainStageLanyard?.cycleFinish) return;
+    activePassFinish = mainStageLanyard.cycleFinish();
+    try { localStorage.setItem('vplayer:passFinish', activePassFinish); } catch {}
+    syncStageFinishButton();
+    const label = mainStageLanyard.getFinishLabel?.() || (FINISHES[activePassFinish] || FINISHES.glossy).label;
+    toast(`铭牌材质已切换 · ${label}`);
   });
   el.stageModeToggle?.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -7101,7 +7142,7 @@ async function boot() {
     raisePanel(true);
   }
 
-  const APP_BUILD_VER_EARLY = 'V166';
+  const APP_BUILD_VER_EARLY = 'V167';
   const verBadgeEarly = document.querySelector('#settingsScrim .vr');
   if (verBadgeEarly) {
     verBadgeEarly.textContent = `VANE · ${APP_BUILD_VER_EARLY}`;
@@ -7171,6 +7212,7 @@ async function boot() {
     gateShownForAuth = true;
     api.setMemberToken('');
     el.loginGate.hidden = false;
+    syncMainStageLanyardActivity();
     if (el.gateStatus) el.gateStatus.textContent = '登录已失效，请重新加入';
   });
 
@@ -7181,6 +7223,7 @@ async function boot() {
     });
     // Gate the app if this deployment requires membership and we're not signed in.
     el.loginGate.hidden = !(h.authRequired && !h.signedIn);
+    syncMainStageLanyardActivity();
     (async () => {
       if (!h.authRequired || h.signedIn) {
         await refreshCloudLibrary();
@@ -7223,7 +7266,7 @@ async function boot() {
   // Look for library additions at launch and whenever the app comes back into
   // view. This calls /api/library, which is free — it reads D1, not the metered
   // upstream — so it can be done casually.
-  const APP_BUILD_VER = 'V166';
+  const APP_BUILD_VER = 'V167';
   const verBadge = document.querySelector('#settingsScrim .vr');
   if (verBadge) {
     verBadge.textContent = `VANE · ${APP_BUILD_VER}`;
@@ -7265,7 +7308,7 @@ async function boot() {
       }
       location.reload();
     });
-    navigator.serviceWorker.register('/sw.js?v=v166', { updateViaCache: 'none' }).then((reg) => {
+    navigator.serviceWorker.register('/sw.js?v=v167', { updateViaCache: 'none' }).then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
   }

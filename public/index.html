@@ -18,7 +18,7 @@
 <link rel="icon" href="/img/vane.svg" type="image/svg+xml">
 <link rel="icon" href="/img/vane-192.png" sizes="192x192" type="image/png">
 <link rel="apple-touch-icon" href="/img/vane-180.png">
-<link rel="stylesheet" href="/styles/vane.css?v=v166">
+<link rel="stylesheet" href="/styles/vane.css?v=v167">
 <link rel="preconnect" href="https://p1.music.126.net" crossorigin>
 </head>
 <body>
@@ -257,7 +257,10 @@
               <button type="button" class="stage-swatch" data-crew-char="slate" aria-pressed="false" title="钛灰" style="--sw:#575f75"></button>
               <button type="button" class="stage-swatch" data-crew-char="amber" aria-pressed="false" title="流金" style="--sw:#ac884b"></button>
             </div>
-            <button type="button" class="stage-mode-pill" id="stageModeToggle" title="切换 3D 铭牌与经典表盘">经典表盘</button>
+            <div class="stage-lanyard__ctrls">
+              <button type="button" class="stage-mode-pill stage-finish-pill" id="stageFinishBtn" title="切换 3D 铭牌材质">高定原卡</button>
+              <button type="button" class="stage-mode-pill" id="stageModeToggle" title="切换 3D 铭牌与经典表盘">经典表盘</button>
+            </div>
           </div>
           <div class="stage-lanyard__host" id="stageLanyardHost"></div>
         </div>
@@ -632,7 +635,7 @@
   <div class="sheet sheet--fullscreen">
     <div class="sheet__head oh">
       <h2 id="settingsTitle">设置</h2>
-      <span class="gauge vr" style="margin-left:auto">VANE · V166</span>
+      <span class="gauge vr" style="margin-left:auto">VANE · V167</span>
       <button class="iconbtn ib" id="settingsClose" aria-label="Close settings">
         <svg viewBox="0 0 24 24"><use href="#i-close"/></svg>
       </button>
@@ -1174,7 +1177,7 @@
     window.addEventListener("orientationchange", function(){ setTimeout(syncIosViewport, 60); }, { passive: true });
     document.documentElement.classList.add("is-booting");
     setTimeout(function(){ document.documentElement.classList.remove("is-booting"); }, 360);
-    var VER = "v166";
+    var VER = "v167";
     var prev = localStorage.getItem("vane:build");
     if (prev !== VER) {
       localStorage.setItem("vane:build", VER);
@@ -1187,6 +1190,6 @@
   } catch (e) {}
 })();
 </script>
-<script type="module" src="/src/main.js?v=v166"></script>
+<script type="module" src="/src/main.js?v=v167"></script>
 </body>
 </html>

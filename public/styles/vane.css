@@ -1195,6 +1195,11 @@ html.is-booting *::after {
   transform: translateY(0);
   pointer-events: auto;
 }
+.lyric-overlay:not(.is-open) .lyric-overlay__bg::before,
+.lyric-overlay:not(.is-open) .lyric-overlay__bg::after,
+.lyric-overlay:not(.is-open) .lyric__ch {
+  animation-play-state: paused !important;
+}
 
 /* No cross-fade with the dial here, and it isn't a matter of tuning.
    Animating the station meant putting a transform on .readout — and a
@@ -3412,11 +3417,37 @@ html.is-booting *::after {
   height: 100%;
   overflow: hidden;
 }
+.vp-lanyard-bg,
 .vp-lanyard-canvas {
+  position: absolute;
+  inset: 0;
   display: block;
   width: 100%;
   height: 100%;
+}
+.vp-lanyard-bg {
+  pointer-events: none;
+  z-index: 0;
+}
+.vp-lanyard-canvas {
+  z-index: 1;
   touch-action: none;
+}
+.vp-lanyard-gesture-pill {
+  position: absolute;
+  top: 14%;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 4;
+  padding: 6px 14px;
+  border-radius: 999px;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 8px 20px -6px rgba(28, 16, 20, 0.36);
 }
 .vp-lanyard-hud {
   position: absolute;
@@ -6377,11 +6408,9 @@ html[data-pass-skin="true"] #settingsScrim.ov {
   gap: 4px;
   padding: 4px 7px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.88);
+  background: rgba(255, 255, 255, 0.92);
   border: 1px solid color-mix(in srgb, var(--crew-brand, #b9343c) 18%, rgba(39, 23, 27, 0.08));
   box-shadow: 0 6px 16px -6px rgba(39, 23, 27, 0.12);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
   pointer-events: auto;
 }
 
@@ -6401,21 +6430,31 @@ html[data-pass-skin="true"] #settingsScrim.ov {
   box-shadow: 0 0 0 1.5px var(--sw, #b9343c);
 }
 
+.stage-lanyard__ctrls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  pointer-events: auto;
+}
+
 .stage-mode-pill {
   pointer-events: auto;
   height: 24px;
-  padding: 0 10px;
+  padding: 0 8px;
   border-radius: 999px;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 700;
   color: var(--crew-ink, #27171b);
-  background: rgba(255, 255, 255, 0.88);
+  background: rgba(255, 255, 255, 0.92);
   border: 1px solid color-mix(in srgb, var(--crew-brand, #b9343c) 20%, rgba(39, 23, 27, 0.1));
   box-shadow: 0 6px 16px -6px rgba(39, 23, 27, 0.12);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
   cursor: pointer;
   white-space: nowrap;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.stage-finish-pill {
+  color: var(--crew-brand, #b9343c);
 }
 
 .stage-mode-pill--dial {
@@ -6424,15 +6463,17 @@ html[data-pass-skin="true"] #settingsScrim.ov {
   right: 2px;
   z-index: 6;
   color: var(--gold, #d8a24a);
-  background: rgba(12, 16, 22, 0.78);
+  background: rgba(12, 16, 22, 0.84);
   border-color: rgba(216, 162, 74, 0.35);
 }
 
 .stage-lanyard__host {
+  position: relative;
   width: 100%;
   height: 100%;
-  /* The canvas repaints every frame while the card moves; keep that from
-     invalidating layout or paint of anything outside the stage. */
+  overflow: hidden;
+  /* The canvas repaints while the card moves; keep that from invalidating
+     layout or paint of anything outside the stage. */
   contain: layout paint;
 }
 
@@ -7099,7 +7140,7 @@ html[data-pass-skin="true"] #settingsScrim .set-textarea {
 /* 8. Popup Panel (.panel.card — Queue / Search / Library / Charts) & Full-Screen Warm Frosted Backdrop */
 html[data-pass-skin="true"] .panel-scrim {
   height: calc(var(--app-h, calc(100dvh + env(safe-area-inset-top, 0px))) - 62px) !important;
-  background: transparent !important;
+  background: color-mix(in srgb, var(--crew-paper, #f8f3f4) 48%, transparent) !important;
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
 }
@@ -7112,19 +7153,21 @@ html[data-pass-skin="true"] body.on-card .ticker,
 html[data-pass-skin="true"] body.on-card .readout__strip,
 html[data-pass-skin="true"] body.on-card .clock,
 html[data-pass-skin="true"] body.on-card .transport {
-  filter: blur(3px) opacity(0.42) !important;
+  filter: none !important;
+  opacity: 0.36 !important;
   transform: none !important;
+  transition: opacity 0.2s ease !important;
 }
 
 html[data-pass-skin="true"] .panel.card {
-  background: rgba(255, 255, 255, 0.95) !important;
+  background: rgba(255, 255, 255, 0.96) !important;
   color: var(--crew-ink, #27171b) !important;
   border: 1px solid color-mix(in srgb, var(--crew-brand, #b9343c) 20%, rgba(39, 23, 27, 0.08)) !important;
   box-shadow:
     0 24px 60px -12px rgba(39, 23, 27, 0.18),
     inset 0 1px 0 #ffffff !important;
-  -webkit-backdrop-filter: blur(24px) saturate(1.6) !important;
-  backdrop-filter: blur(24px) saturate(1.6) !important;
+  -webkit-backdrop-filter: blur(14px) saturate(1.25) !important;
+  backdrop-filter: blur(14px) saturate(1.25) !important;
 }
 
 html[data-pass-skin="true"] .panel.card .gr::before {

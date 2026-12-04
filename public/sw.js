@@ -1,4 +1,4 @@
-// build: lanyard-mingpai-v166
+// build: lanyard-mingpai-v167
 /**
  * sw.js
  *
@@ -16,7 +16,7 @@
  *     because Range requests and a Cache Storage entry do not mix
  */
 
-const CACHE = 'vplayer-runtime-v166';
+const CACHE = 'vplayer-runtime-v167';
 const COVER_CACHE = 'vplayer-covers-v1';
 const SHELL = [
   '/',
@@ -29,6 +29,8 @@ const SHELL = [
   '/img/vane-192.png',
   '/img/vane-512.png',
   '/img/vane-maskable-512.png',
+  '/vendor/three/three.module.min.js',
+  '/vendor/three/three.core.js',
   '/src/main.js',
   '/src/store.js',
   '/src/api.js',
@@ -100,6 +102,20 @@ async function networkFirst(request) {
   }
 }
 
+/** Immutable vendored packages (e.g. Three.js) load from Cache Storage first in 0ms. */
+async function cacheFirst(request) {
+  const cache = await caches.open(CACHE);
+  const hit = await cache.match(request);
+  if (hit) return hit;
+  try {
+    const res = await fetch(request);
+    if (res.ok) cache.put(request, res.clone());
+    return res;
+  } catch {
+    return Response.error();
+  }
+}
+
 /** Paint from cache, refresh in the background. */
 async function staleWhileRevalidate(request) {
   const cache = await caches.open(CACHE);
@@ -152,6 +168,11 @@ self.addEventListener('fetch', (event) => {
 
   if (request.mode === 'navigate') {
     event.respondWith(handleNavigation(event));
+    return;
+  }
+
+  if (url.pathname.startsWith('/vendor/')) {
+    event.respondWith(cacheFirst(request));
     return;
   }
 

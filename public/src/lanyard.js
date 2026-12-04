@@ -40,7 +40,7 @@ const ITERATIONS = 2;
 const FOV = 24;
 const STRAP_WIDTH = 0.36;
 const RING_RADIUS = 0.095;
-const FACE_WIDTH = 420;
+const FACE_WIDTH = 720;
 const FLIP_SPIN = 9;
 
 /**
@@ -865,11 +865,12 @@ const fitCardText = (ctx, text, maxWidth) => {
   return best;
 };
 
-export function paintVPlayerPassCard(canvas, side, meta = {}, coverImage = null, finishKey = 'glossy') {
+export function paintVPlayerPassCard(canvas, side, meta = {}, coverImage = null, finishKey = 'glossy', options = {}) {
   const ctx = canvas?.getContext?.('2d');
   if (!ctx) return;
   const w = canvas.width || 720;
   const h = canvas.height || 1012;
+  const cutoutSlot = Boolean(options?.cutoutSlot);
   ctx.save();
   ctx.clearRect(0, 0, w, h);
 
@@ -891,11 +892,23 @@ export function paintVPlayerPassCard(canvas, side, meta = {}, coverImage = null,
       bgGrad.addColorStop(1, '#0a0d13');
     } else {
       bgGrad.addColorStop(0, '#ffffff');
-      bgGrad.addColorStop(0.6, '#fcfafb');
+      bgGrad.addColorStop(0.55, '#fdfbfc');
       bgGrad.addColorStop(1, themePreset.paperColor || '#f7f1f3');
     }
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, w, h);
+
+    if (!darkFront) {
+      // Subtle pearlescent diagonal studio streaks echoing doubao-front PVC finish
+      const streak = ctx.createLinearGradient(w * 0.42, 0, w, h * 0.56);
+      streak.addColorStop(0, 'rgba(255, 255, 255, 0)');
+      streak.addColorStop(0.42, rgbaFromHex(brandColor, 0.045));
+      streak.addColorStop(0.55, 'rgba(255, 255, 255, 0.48)');
+      streak.addColorStop(0.72, rgbaFromHex(accentColor, 0.04));
+      streak.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      ctx.fillStyle = streak;
+      ctx.fillRect(0, 0, w, h);
+    }
 
     // Subtle technical grid pattern on front card
     ctx.strokeStyle = darkFront ? 'rgba(255, 255, 255, 0.035)' : rgbaFromHex(brandColor, 0.055);
@@ -924,16 +937,20 @@ export function paintVPlayerPassCard(canvas, side, meta = {}, coverImage = null,
     ctx.fillStyle = aura;
     ctx.fillRect(0, 0, w, h);
 
-    // Top horizontal lanyard slot cutout
-    const slotW = w * 0.21;
-    const slotH = h * 0.025;
+    // Top horizontal lanyard slot aligned cleanly with 3D ExtrudeGeometry slot hole
+    const slotW = w * 0.2125;
+    const slotH = h * 0.0311;
     const slotX = (w - slotW) / 2;
-    const slotY = h * 0.032;
-    ctx.fillStyle = darkFront ? '#090b10' : '#ebe4e6';
-    roundRectPath(ctx, slotX, slotY, slotW, slotH, slotH / 2);
-    ctx.fill();
+    const slotY = h * 0.0422;
+    if (!cutoutSlot) {
+      ctx.fillStyle = darkFront ? '#090b10' : '#ebe4e6';
+      roundRectPath(ctx, slotX, slotY, slotW, slotH, slotH / 2);
+      ctx.fill();
+    } else {
+      roundRectPath(ctx, slotX, slotY, slotW, slotH, slotH / 2);
+    }
     ctx.strokeStyle = darkFront ? 'rgba(216, 162, 74, 0.45)' : rgbaFromHex(brandColor, 0.28);
-    ctx.lineWidth = 2;
+    ctx.lineWidth = Math.max(2, w * 0.004);
     ctx.stroke();
 
     // 2. Top Header: Brand Mark Left + "MUSIC PASS ///" Right
@@ -1197,15 +1214,19 @@ export function paintVPlayerPassCard(canvas, side, meta = {}, coverImage = null,
     drawFourPointStar(ctx, w * 0.86, h * 0.58, w * 0.025, '#fae5a8');
     drawFourPointStar(ctx, w * 0.16, h * 0.72, w * 0.016, '#ffffff');
 
-    const slotW = w * 0.21;
-    const slotH = h * 0.025;
+    const slotW = w * 0.2125;
+    const slotH = h * 0.0311;
     const slotX = (w - slotW) / 2;
-    const slotY = h * 0.032;
-    ctx.fillStyle = '#070406';
-    roundRectPath(ctx, slotX, slotY, slotW, slotH, slotH / 2);
-    ctx.fill();
+    const slotY = h * 0.0422;
+    if (!cutoutSlot) {
+      ctx.fillStyle = '#070406';
+      roundRectPath(ctx, slotX, slotY, slotW, slotH, slotH / 2);
+      ctx.fill();
+    } else {
+      roundRectPath(ctx, slotX, slotY, slotW, slotH, slotH / 2);
+    }
     ctx.strokeStyle = 'rgba(250, 229, 168, 0.38)';
-    ctx.lineWidth = 2;
+    ctx.lineWidth = Math.max(2, w * 0.004);
     ctx.stroke();
 
     ctx.fillStyle = '#ffffff';
@@ -1328,9 +1349,251 @@ const loadImage = (cache, resolvedMap, url) => {
   return promise;
 };
 
+let threeModulePromise = null;
+const loadThreeModule = () => {
+  if (!threeModulePromise) {
+    threeModulePromise = import('../vendor/three/three.module.min.js').catch((err) => {
+      threeModulePromise = null;
+      throw err;
+    });
+  }
+  return threeModulePromise;
+};
+
+const supportsWebGL = (doc) => {
+  try {
+    const probe = doc.createElement('canvas');
+    if (!probe?.getContext) return false;
+    return Boolean(
+      probe.getContext('webgl2', { alpha: true, antialias: true }) ||
+        probe.getContext('webgl', { alpha: true, antialias: true })
+    );
+  } catch {
+    return false;
+  }
+};
+
+const hash2D = (x, y) => {
+  const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
+  return n - Math.floor(n);
+};
+
+const createGrainNormalTexture = (THREE) => {
+  const size = 128;
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const hL = hash2D((x + size - 1) % size, y);
+      const hR = hash2D((x + 1) % size, y);
+      const hU = hash2D(x, (y + size - 1) % size);
+      const hD = hash2D(x, (y + 1) % size);
+      const dx = (hL - hR) * 0.65;
+      const dy = (hU - hD) * 0.65;
+      const invLen = 1 / Math.hypot(dx, dy, 1);
+      const idx = (y * size + x) * 4;
+      data[idx] = Math.round((dx * invLen * 0.5 + 0.5) * 255);
+      data[idx + 1] = Math.round((dy * invLen * 0.5 + 0.5) * 255);
+      data[idx + 2] = Math.round((invLen * 0.5 + 0.5) * 255);
+      data[idx + 3] = 255;
+    }
+  }
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(6, 8.5);
+  tex.needsUpdate = true;
+  return tex;
+};
+
+const createWovenNormalTexture = (THREE) => {
+  const size = 128;
+  const data = new Uint8Array(size * size * 4);
+  const heightAt = (x, y) => {
+    const warp = Math.sin((x / size) * Math.PI * 32);
+    const weft = Math.sin((y / size) * Math.PI * 32);
+    const twill = Math.sin(((x + y) / size) * Math.PI * 16) * 0.35;
+    return warp * 0.55 + weft * 0.55 + twill;
+  };
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const hL = heightAt((x + size - 1) % size, y);
+      const hR = heightAt((x + 1) % size, y);
+      const hU = heightAt(x, (y + size - 1) % size);
+      const hD = heightAt(x, (y + 1) % size);
+      const dx = (hL - hR) * 0.72;
+      const dy = (hU - hD) * 0.72;
+      const invLen = 1 / Math.hypot(dx, dy, 1);
+      const idx = (y * size + x) * 4;
+      data[idx] = Math.round((dx * invLen * 0.5 + 0.5) * 255);
+      data[idx + 1] = Math.round((dy * invLen * 0.5 + 0.5) * 255);
+      data[idx + 2] = Math.round((invLen * 0.5 + 0.5) * 255);
+      data[idx + 3] = 255;
+    }
+  }
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2.5, 14);
+  tex.needsUpdate = true;
+  return tex;
+};
+
+const paintStrapTextureCanvas = (doc, brandColor, strapWord) => {
+  const cv = doc.createElement('canvas');
+  cv.width = 128;
+  cv.height = 512;
+  const ctx = cv.getContext('2d');
+  const grad = ctx.createLinearGradient(0, 0, cv.width, 0);
+  grad.addColorStop(0, darkenHex(brandColor, 0.78));
+  grad.addColorStop(0.14, brandColor);
+  grad.addColorStop(0.5, brandColor);
+  grad.addColorStop(0.86, brandColor);
+  grad.addColorStop(1, darkenHex(brandColor, 0.78));
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, cv.width, cv.height);
+
+  // Subtle woven weft micro-stripes
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.04)';
+  for (let y = 0; y < cv.height; y += 4) {
+    ctx.fillRect(0, y, cv.width, 1.5);
+  }
+
+  // Woven edge selvedge stitching
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+  ctx.lineWidth = 2;
+  ctx.setLineDash([7, 5]);
+  for (const sx of [10, cv.width - 10]) {
+    ctx.beginPath();
+    ctx.moveTo(sx, 0);
+    ctx.lineTo(sx, cv.height);
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+
+  // Crisp vertical woven brand typography repeating top-to-bottom down the lanyard
+  const word = String(strapWord || 'VANE AUDIO').toUpperCase();
+  ctx.fillStyle = 'rgba(250, 252, 255, 0.92)';
+  ctx.font = '800 22px ui-monospace, SFMono-Regular, Menlo, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (const cy of [128, 384]) {
+    ctx.save();
+    ctx.translate(cv.width * 0.5, cy);
+    ctx.rotate(Math.PI / 2);
+    ctx.fillText(word, 0, 0);
+    ctx.restore();
+  }
+  return cv;
+};
+
+const createCardShapeWithSlot = (THREE, layout) => {
+  const hw = layout.width * 0.5;
+  const hh = layout.height * 0.5;
+  const r = layout.radius;
+  const shape = new THREE.Shape();
+  shape.moveTo(-hw + r, -hh);
+  shape.lineTo(hw - r, -hh);
+  shape.quadraticCurveTo(hw, -hh, hw, -hh + r);
+  shape.lineTo(hw, hh - r);
+  shape.quadraticCurveTo(hw, hh, hw - r, hh);
+  shape.lineTo(-hw + r, hh);
+  shape.quadraticCurveTo(-hw, hh, -hw, hh - r);
+  shape.lineTo(-hw, -hh + r);
+  shape.quadraticCurveTo(-hw, -hh, -hw + r, -hh);
+
+  // Clockwise capsule hole matching layout.slot
+  const sw = layout.slot.width * 0.5;
+  const sh = layout.slot.height * 0.5;
+  const sr = sh;
+  const sy = layout.slot.y;
+  const hole = new THREE.Path();
+  hole.moveTo(-sw + sr, sy + sh);
+  hole.lineTo(sw - sr, sy + sh);
+  hole.absarc(sw - sr, sy, sr, Math.PI * 0.5, -Math.PI * 0.5, true);
+  hole.lineTo(-sw + sr, sy - sh);
+  hole.absarc(-sw + sr, sy, sr, -Math.PI * 0.5, Math.PI * 0.5, true);
+  shape.holes.push(hole);
+  return shape;
+};
+
+const createPlanarFaceGeometry = (THREE, shape, layout) => {
+  const geom = new THREE.ShapeGeometry(shape, 24);
+  const pos = geom.attributes.position;
+  const uvs = new Float32Array(pos.count * 2);
+  for (let i = 0; i < pos.count; i++) {
+    uvs[i * 2] = (pos.getX(i) + layout.width * 0.5) / layout.width;
+    uvs[i * 2 + 1] = (pos.getY(i) + layout.height * 0.5) / layout.height;
+  }
+  geom.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  return geom;
+};
+
+const createClampClipGeometry = (THREE, width, height, radius, depth, bevel) => {
+  const hw = width * 0.5;
+  const hh = height * 0.5;
+  const r = Math.min(radius, hw * 0.45, hh * 0.45);
+  const shape = new THREE.Shape();
+  shape.moveTo(-hw + r, -hh);
+  shape.lineTo(hw - r, -hh);
+  shape.quadraticCurveTo(hw, -hh, hw, -hh + r);
+  shape.lineTo(hw, hh - r);
+  shape.quadraticCurveTo(hw, hh, hw - r, hh);
+  shape.lineTo(-hw + r, hh);
+  shape.quadraticCurveTo(-hw, hh, -hw, hh - r);
+  shape.lineTo(-hw, -hh + r);
+  shape.quadraticCurveTo(-hw, -hh, -hw + r, -hh);
+  const geom = new THREE.ExtrudeGeometry(shape, {
+    depth,
+    bevelEnabled: true,
+    bevelThickness: bevel,
+    bevelSize: bevel,
+    bevelSegments: 4,
+    curveSegments: 12,
+  });
+  geom.translate(0, 0, -depth * 0.5);
+  return geom;
+};
+
+const buildStudioEnvironment = (THREE, renderer) => {
+  const envScene = new THREE.Scene();
+  envScene.background = new THREE.Color(0x2a2d36);
+  const addLightPanel = (color, pos, scale, rot = [0, 0, 0]) => {
+    const geom = new THREE.BoxGeometry(1, 1, 1);
+    const mat = new THREE.MeshBasicMaterial({ color });
+    const mesh = new THREE.Mesh(geom, mat);
+    mesh.position.set(pos[0], pos[1], pos[2]);
+    mesh.scale.set(scale[0], scale[1], scale[2]);
+    mesh.rotation.set(rot[0], rot[1], rot[2]);
+    envScene.add(mesh);
+  };
+  // 8-reflector softbox studio rig producing clean specular strips & clearcoat sheen
+  addLightPanel(0xffffff, [0, 7, 3.5], [10, 0.25, 6]);
+  addLightPanel(0xfff9f3, [-6.5, 2.5, 4.5], [0.25, 7, 5]);
+  addLightPanel(0xedf4ff, [6.5, -0.5, 4], [0.25, 6.5, 5]);
+  addLightPanel(0xffffff, [0, 5.2, -4.5], [8, 0.25, 3.5]);
+  addLightPanel(0xfaf6f7, [0, -6.5, 5.5], [9, 0.25, 5]);
+  addLightPanel(0xf5eff3, [0, 0.5, -7], [11, 9, 0.25]);
+  addLightPanel(0xffe8df, [-4.2, -4.2, 6], [3.5, 2.5, 0.25]);
+  addLightPanel(0xffffff, [4.2, 4.8, 5.5], [3.5, 2.8, 0.25]);
+
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  pmrem.compileEquirectangularShader();
+  const envRT = pmrem.fromScene(envScene, 0.035);
+  envScene.traverse((obj) => {
+    if (obj.isMesh) {
+      obj.geometry.dispose();
+      obj.material.dispose();
+    }
+  });
+  pmrem.dispose();
+  return envRT;
+};
+
 /**
  * Mounts the interactive 3D Lanyard Pass inside `container`.
- * Supports full gesture callbacks (`onFlingNext`, `onFlingPrev`, `onPullToggle`, `onDoubleTap`).
+ * Prefers full Three.js WebGL PBR rendering (`MeshPhysicalMaterial`, extruded slot bevels,
+ * 3D woven ribbon + metallic split ring & clamp, GLSL Voronoi foil), with transparent
+ * 2D Canvas fallback where WebGL is unavailable (e.g. headless DOM tests).
  */
 export async function mountLanyard(container, initialOptions = {}) {
   if (!container) throw new Error('mountLanyard requires a valid DOM container');
@@ -1366,10 +1629,20 @@ export async function mountLanyard(container, initialOptions = {}) {
   };
 
   const doc = container.ownerDocument || document;
-  const stageCanvas = doc.createElement('canvas');
+  let THREE = null;
+  if (supportsWebGL(doc)) {
+    try {
+      THREE = await loadThreeModule();
+    } catch {
+      THREE = null;
+    }
+  }
+
+  let stageCanvas = doc.createElement('canvas');
   stageCanvas.className = 'vp-lanyard-canvas';
   stageCanvas.setAttribute('aria-hidden', 'true');
-  container.replaceChildren(stageCanvas);
+  let bgCanvas = null;
+  let hintPill = null;
 
   const frontCanvas = doc.createElement('canvas');
   const backCanvas = doc.createElement('canvas');
@@ -1391,6 +1664,9 @@ export async function mountLanyard(container, initialOptions = {}) {
   let last = typeof performance !== 'undefined' ? performance.now() : Date.now();
   let time = 0;
   let visible = true;
+  let inViewport = true;
+  let manuallyPaused = false;
+  let contextLost = false;
   let alive = true;
   let placed = false;
   let press = null;
@@ -1407,12 +1683,343 @@ export async function mountLanyard(container, initialOptions = {}) {
   let imagesVersion = 0;
   let facesSig = '';
   const facesDirty = { front: true, back: true };
+  const faceTexUploaded = { front: false, back: false };
   const staticLayer = { key: '', canvas: null };
   const shadowSprite = { canvas: null, w: 0, h: 0, pad: 0, dpr: 0 };
   const touch = () => {
     lastActiveAt = clock();
     windGain = 1;
   };
+
+  let gl = null;
+  const createGlBackend = () => {
+    if (!THREE) return null;
+    try {
+      const renderer = new THREE.WebGLRenderer({
+        canvas: stageCanvas,
+        alpha: true,
+        antialias: true,
+        powerPreference: 'default',
+      });
+      renderer.toneMapping = THREE.NeutralToneMapping ?? THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.0;
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      renderer.setClearColor(0x000000, 0);
+
+      const scene = new THREE.Scene();
+      const camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 100);
+      const envRT = buildStudioEnvironment(THREE, renderer);
+      scene.environment = envRT.texture;
+
+      const ambient = new THREE.AmbientLight(0xffffff, 0.36);
+      const keyLight = new THREE.DirectionalLight(0xffffff, 1.45);
+      keyLight.position.set(-2.5, 4, 6);
+      const fillLight = new THREE.DirectionalLight(0xf6f0f5, 0.45);
+      fillLight.position.set(3, -1, 4);
+      scene.add(ambient, keyLight, fillLight);
+
+      const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy?.() || 1);
+      const grainNormal = createGrainNormalTexture(THREE);
+      const wovenNormal = createWovenNormalTexture(THREE);
+      const makeFaceTex = (cv) => {
+        const tex = new THREE.CanvasTexture(cv);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = maxAniso;
+        tex.generateMipmaps = true;
+        tex.minFilter = THREE.LinearMipmapLinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        return tex;
+      };
+      const frontTex = makeFaceTex(frontCanvas);
+      const backTex = makeFaceTex(backCanvas);
+
+      const foilUniforms = {
+        foilStrength: { value: 0 },
+        foilAspect: { value: 2.25 / 1.6 },
+        foilKey: { value: new THREE.Vector3(-2.5, 4, 6).normalize() },
+        foilFill: { value: new THREE.Vector3(3, -1, 4).normalize() },
+        foilTop: { value: new THREE.Vector3(0, 6, 3).normalize() },
+      };
+
+      const bodyMat = new THREE.MeshPhysicalMaterial({
+        color: 0xebe3e5,
+        roughness: 0.3,
+        metalness: 0.04,
+        clearcoat: 1,
+        clearcoatRoughness: 0.07,
+        envMapIntensity: 1.2,
+      });
+      const metalMat = new THREE.MeshStandardMaterial({
+        color: 0xd9dce2,
+        metalness: 1.0,
+        roughness: 0.16,
+        envMapIntensity: 1.4,
+      });
+      const strapMat = new THREE.MeshPhysicalMaterial({
+        color: 0xffffff,
+        normalMap: wovenNormal,
+        normalScale: new THREE.Vector2(0.7, 0.7),
+        roughness: 0.68,
+        metalness: 0.02,
+        sheen: 1.0,
+        sheenRoughness: 0.42,
+        sheenColor: new THREE.Color(0x525257),
+        side: THREE.DoubleSide,
+      });
+
+      const makeCrispFrontMat = () =>
+        new THREE.MeshPhysicalMaterial({
+          color: 0xffffff,
+          map: frontTex,
+          emissive: 0xffffff,
+          emissiveMap: frontTex,
+          emissiveIntensity: 0.22,
+          roughness: 0.2,
+          metalness: 0.02,
+          clearcoat: 1.0,
+          clearcoatRoughness: 0.07,
+          envMapIntensity: 0.78,
+          polygonOffset: true,
+          polygonOffsetFactor: -1,
+        });
+      const makeSatinBackMat = () =>
+        new THREE.MeshPhysicalMaterial({
+          color: 0xffffff,
+          map: backTex,
+          normalMap: grainNormal,
+          normalScale: new THREE.Vector2(0.06, 0.06),
+          roughness: 0.4,
+          metalness: 0.06,
+          clearcoat: 1.0,
+          clearcoatRoughness: 0.06,
+          envMapIntensity: 1.15,
+          polygonOffset: true,
+          polygonOffsetFactor: -1,
+        });
+      const makeFoilMat = (tex) => {
+        const mat = new THREE.MeshPhysicalMaterial({
+          color: 0xffffff,
+          map: tex,
+          normalMap: grainNormal,
+          normalScale: new THREE.Vector2(0.04, 0.04),
+          roughness: 0.24,
+          metalness: 0.1,
+          clearcoat: 1.0,
+          clearcoatRoughness: 0.06,
+          envMapIntensity: 1.1,
+          polygonOffset: true,
+          polygonOffsetFactor: -1,
+        });
+        mat.customProgramCacheKey = () => 'vplayer-foil-pbr';
+        mat.onBeforeCompile = (shader) => injectFoilShader(shader, foilUniforms);
+        return mat;
+      };
+
+      const frontGlossMat = makeCrispFrontMat();
+      const backGlossMat = makeSatinBackMat();
+      let frontFoilMat = null;
+      let backFoilMat = null;
+
+      const cardGroup = new THREE.Group();
+      const bodyMesh = new THREE.Mesh(new THREE.BufferGeometry(), bodyMat);
+      const frontMesh = new THREE.Mesh(new THREE.BufferGeometry(), frontGlossMat);
+      const backMesh = new THREE.Mesh(new THREE.BufferGeometry(), backGlossMat);
+      const ringMesh = new THREE.Mesh(new THREE.TorusGeometry(0.088, 0.0125, 16, 48), metalMat);
+      ringMesh.rotation.set(0.08, Math.PI * 0.5 - 0.22, 0.04);
+
+      const clampPivot = new THREE.Group();
+      const collarMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.052, 16), metalMat);
+      collarMesh.rotation.z = Math.PI * 0.5;
+      collarMesh.position.set(0, 0.008, 0);
+      const neckMesh = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.036, 0.034), metalMat);
+      neckMesh.position.set(0, 0.026, 0);
+      const clampMesh = new THREE.Mesh(new THREE.BufferGeometry(), metalMat);
+      clampMesh.position.set(0, 0.095, 0);
+      clampPivot.add(collarMesh, neckMesh, clampMesh);
+      cardGroup.add(bodyMesh, frontMesh, backMesh, ringMesh, clampPivot);
+
+      const STRAP_SEGMENTS = 72;
+      const STRAP_ROWS = STRAP_SEGMENTS + 1;
+      const strapPos = new Float32Array(STRAP_ROWS * 2 * 3);
+      const strapNorm = new Float32Array(STRAP_ROWS * 2 * 3);
+      const strapUv = new Float32Array(STRAP_ROWS * 2 * 2);
+      const strapIdx = [];
+      for (let i = 0; i < STRAP_SEGMENTS; i++) {
+        const a = i * 2;
+        const b = a + 1;
+        const c = a + 2;
+        const d = a + 3;
+        strapIdx.push(a, b, c, b, d, c);
+      }
+      for (let i = 0; i < STRAP_ROWS; i++) {
+        const v = (1 - i / STRAP_SEGMENTS) * 2.4;
+        strapUv[i * 4] = 0;
+        strapUv[i * 4 + 1] = v;
+        strapUv[i * 4 + 2] = 1;
+        strapUv[i * 4 + 3] = v;
+      }
+      const strapGeom = new THREE.BufferGeometry();
+      const strapPosAttr = new THREE.BufferAttribute(strapPos, 3);
+      const strapNormAttr = new THREE.BufferAttribute(strapNorm, 3);
+      strapPosAttr.setUsage(THREE.DynamicDrawUsage);
+      strapNormAttr.setUsage(THREE.DynamicDrawUsage);
+      strapGeom.setAttribute('position', strapPosAttr);
+      strapGeom.setAttribute('normal', strapNormAttr);
+      strapGeom.setAttribute('uv', new THREE.BufferAttribute(strapUv, 2));
+      strapGeom.setIndex(strapIdx);
+      const strapMesh = new THREE.Mesh(strapGeom, strapMat);
+      strapMesh.frustumCulled = false;
+
+      scene.add(strapMesh, cardGroup);
+
+      const raycaster = new THREE.Raycaster();
+      const ndcPointer = new THREE.Vector2();
+      const curvePts = Array.from({ length: JOINTS + 1 }, () => new THREE.Vector3());
+      const strapCurve = new THREE.CatmullRomCurve3(curvePts, false, 'centripetal');
+      const vPt = new THREE.Vector3();
+      const vPtB = new THREE.Vector3();
+      const vTan = new THREE.Vector3();
+      const vSide = new THREE.Vector3();
+      const vNorm = new THREE.Vector3();
+      const vRightWorld = new THREE.Vector3();
+      const vAnchorRight = new THREE.Vector3(1, 0, 0);
+      const vClampTopLocal = new THREE.Vector3(0, 0.145, 0);
+      const vClampTopWorld = new THREE.Vector3();
+      const vDirWorld = new THREE.Vector3();
+      const vDirLocal = new THREE.Vector3();
+      const vUpLocal = new THREE.Vector3(0, 1, 0);
+      const qInvCard = new THREE.Quaternion();
+      const qTargetHinge = new THREE.Quaternion();
+      const vProjCorner = new THREE.Vector3();
+      const cornerCoords = [
+        [-1, -1],
+        [1, -1],
+        [1, 1],
+        [-1, 1],
+      ];
+
+      let geomKey = '';
+      let matKey = '';
+      let strapTexKey = '';
+      let strapTex = null;
+
+      return {
+        THREE,
+        renderer,
+        scene,
+        camera,
+        envRT,
+        frontTex,
+        backTex,
+        grainNormal,
+        wovenNormal,
+        foilUniforms,
+        bodyMat,
+        metalMat,
+        strapMat,
+        frontGlossMat,
+        backGlossMat,
+        getFrontFoilMat() {
+          if (!frontFoilMat) frontFoilMat = makeFoilMat(frontTex);
+          return frontFoilMat;
+        },
+        getBackFoilMat() {
+          if (!backFoilMat) backFoilMat = makeFoilMat(backTex);
+          return backFoilMat;
+        },
+        cardGroup,
+        bodyMesh,
+        frontMesh,
+        backMesh,
+        ringMesh,
+        clampPivot,
+        clampMesh,
+        strapMesh,
+        strapGeom,
+        strapPos,
+        strapNorm,
+        strapPosAttr,
+        strapNormAttr,
+        STRAP_SEGMENTS,
+        STRAP_ROWS,
+        raycaster,
+        ndcPointer,
+        curvePts,
+        strapCurve,
+        vPt,
+        vPtB,
+        vTan,
+        vSide,
+        vNorm,
+        vRightWorld,
+        vAnchorRight,
+        vClampTopLocal,
+        vClampTopWorld,
+        vDirWorld,
+        vDirLocal,
+        vUpLocal,
+        qInvCard,
+        qTargetHinge,
+        vProjCorner,
+        cornerCoords,
+        maxAniso,
+        get geomKey() { return geomKey; },
+        set geomKey(v) { geomKey = v; },
+        get matKey() { return matKey; },
+        set matKey(v) { matKey = v; },
+        get strapTexKey() { return strapTexKey; },
+        set strapTexKey(v) { strapTexKey = v; },
+        get strapTex() { return strapTex; },
+        set strapTex(v) { strapTex = v; },
+        dispose() {
+          bodyMesh.geometry?.dispose();
+          frontMesh.geometry?.dispose();
+          backMesh.geometry?.dispose();
+          ringMesh.geometry?.dispose();
+          collarMesh.geometry?.dispose();
+          neckMesh.geometry?.dispose();
+          clampMesh.geometry?.dispose();
+          strapGeom.dispose();
+          bodyMat.dispose();
+          metalMat.dispose();
+          strapMat.dispose();
+          frontGlossMat.dispose();
+          backGlossMat.dispose();
+          frontFoilMat?.dispose();
+          backFoilMat?.dispose();
+          strapTex?.dispose();
+          frontTex.dispose();
+          backTex.dispose();
+          grainNormal.dispose();
+          wovenNormal.dispose();
+          envRT.dispose();
+          renderer.dispose();
+        },
+      };
+    } catch {
+      return null;
+    }
+  };
+
+  gl = createGlBackend();
+  const useWebGL = Boolean(gl);
+  if (useWebGL) {
+    stageCanvas.dataset.engine = `three.js r${THREE.REVISION || '186'}`;
+    bgCanvas = doc.createElement('canvas');
+    bgCanvas.className = 'vp-lanyard-bg';
+    bgCanvas.setAttribute('aria-hidden', 'true');
+    hintPill = doc.createElement('div');
+    hintPill.className = 'vp-lanyard-gesture-pill';
+    hintPill.hidden = true;
+    hintPill.setAttribute('aria-hidden', 'true');
+    container.replaceChildren(bgCanvas, stageCanvas, hintPill);
+  } else {
+    THREE = null;
+    stageCanvas = doc.createElement('canvas');
+    stageCanvas.className = 'vp-lanyard-canvas';
+    stageCanvas.setAttribute('aria-hidden', 'true');
+    container.replaceChildren(stageCanvas);
+  }
 
   const reducedMotion =
     typeof window !== 'undefined' &&
@@ -1494,10 +2101,13 @@ export async function mountLanyard(container, initialOptions = {}) {
 
   const paintFace = (side) => {
     const meta = faceMeta();
+    const opts = { cutoutSlot: useWebGL };
     if (side === 'front') {
-      paintVPlayerPassCard(frontCanvas, 'front', meta, images.front, settings.finish);
+      paintVPlayerPassCard(frontCanvas, 'front', meta, images.front, settings.finish, opts);
+      faceTexUploaded.front = true;
     } else {
-      paintVPlayerPassCard(backCanvas, 'back', meta, images.back || images.front, settings.finish);
+      paintVPlayerPassCard(backCanvas, 'back', meta, images.back || images.front, settings.finish, opts);
+      faceTexUploaded.back = true;
     }
     facesDirty[side] = false;
   };
@@ -1541,20 +2151,11 @@ export async function mountLanyard(container, initialOptions = {}) {
     return true;
   };
 
-  // The grid, oversized watermark and vertical status line never move, yet used
-  // to be re-stroked (30+ separate paths) on every frame. They live on their
-  // own canvas now and are redrawn only when something they show changes.
-  const getStaticLayer = (brandColor, watermarkText, statusText) => {
-    const key = [
-      view.width, view.height, view.dpr, brandColor, watermarkText, statusText,
-      settings.transparentStage ? 1 : 0,
-    ].join('|');
-    if (staticLayer.canvas && (staticLayer.key === key || sim.grab || Date.now() < flingBoostUntil)) return staticLayer.canvas;
-    const cv = staticLayer.canvas || doc.createElement('canvas');
-    const c = cv.getContext?.('2d');
-    if (!c) return null;
-    cv.width = Math.round(view.width * view.dpr);
-    cv.height = Math.round(view.height * view.dpr);
+  const paintStaticInto = (targetCanvas, brandColor, watermarkText, statusText) => {
+    const c = targetCanvas.getContext?.('2d');
+    if (!c) return;
+    targetCanvas.width = Math.round(view.width * view.dpr);
+    targetCanvas.height = Math.round(view.height * view.dpr);
     c.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
     c.clearRect(0, 0, view.width, view.height);
     if (!settings.transparentStage) {
@@ -1584,9 +2185,24 @@ export async function mountLanyard(container, initialOptions = {}) {
     c.textAlign = 'center';
     c.fillText(`\u25CF ${statusText}`, 0, 0);
     c.restore();
+  };
+
+  // The grid, oversized watermark and vertical status line never move, yet used
+  // to be re-stroked (30+ separate paths) on every frame. They live on their
+  // own canvas now and are redrawn only when something they show changes.
+  const getStaticLayer = (brandColor, watermarkText, statusText) => {
+    const key = [
+      view.width, view.height, view.dpr, brandColor, watermarkText, statusText,
+      settings.transparentStage ? 1 : 0,
+    ].join('|');
+    const target = useWebGL ? bgCanvas : (staticLayer.canvas || doc.createElement('canvas'));
+    if (staticLayer.canvas === target && (staticLayer.key === key || sim.grab || Date.now() < flingBoostUntil)) {
+      return staticLayer.canvas;
+    }
+    paintStaticInto(target, brandColor, watermarkText, statusText);
     staticLayer.key = key;
-    staticLayer.canvas = cv;
-    return cv;
+    staticLayer.canvas = target;
+    return target;
   };
 
   // A 34px shadowBlur on a card-sized path, recomputed every frame, was the
@@ -1628,7 +2244,254 @@ export async function mountLanyard(container, initialOptions = {}) {
     return sp;
   };
 
+  const syncGlSceneResources = (brandColor, strapWord, metalLook, finishLook, themePreset) => {
+    if (!gl) return;
+    const gKey = `${layout.width}|${layout.height}|${layout.radius.toFixed(4)}|${settings.strapWidth}`;
+    if (gl.geomKey !== gKey) {
+      gl.geomKey = gKey;
+      const shape = createCardShapeWithSlot(THREE, layout);
+      const bodyGeom = new THREE.ExtrudeGeometry(shape, {
+        depth: THICKNESS,
+        bevelEnabled: true,
+        bevelThickness: BEVEL,
+        bevelSize: BEVEL,
+        bevelSegments: 5,
+        curveSegments: 20,
+      });
+      bodyGeom.translate(0, 0, -THICKNESS * 0.5);
+      const faceGeomFront = createPlanarFaceGeometry(THREE, shape, layout);
+      const faceGeomBack = createPlanarFaceGeometry(THREE, shape, layout);
+      const clampW = STRAP_WIDTH * clamp(settings.strapWidth, 0.4, 2) * 1.06;
+      const clampGeom = createClampClipGeometry(THREE, clampW, 0.132, 0.024, 0.028, 0.011);
+
+      gl.bodyMesh.geometry.dispose();
+      gl.bodyMesh.geometry = bodyGeom;
+      gl.frontMesh.geometry.dispose();
+      gl.frontMesh.geometry = faceGeomFront;
+      gl.backMesh.geometry.dispose();
+      gl.backMesh.geometry = faceGeomBack;
+      gl.clampMesh.geometry.dispose();
+      gl.clampMesh.geometry = clampGeom;
+
+      const faceZ = THICKNESS * 0.5 + BEVEL + 0.0008;
+      gl.frontMesh.position.set(0, 0, faceZ);
+      gl.backMesh.position.set(0, 0, -faceZ);
+      gl.backMesh.rotation.set(0, Math.PI, 0);
+      gl.ringMesh.position.set(0, layout.ringY + 0.008, 0);
+      gl.clampPivot.position.set(0, layout.hangY, 0);
+    }
+
+    const mKey = `${settings.finish}|${brandColor}|${strapWord}|${settings.metal}|${themePreset.paperColor || ''}`;
+    if (gl.matKey !== mKey) {
+      gl.matKey = mKey;
+      gl.metalMat.color.set(metalLook.color);
+
+      const sKey = `${brandColor}|${strapWord}`;
+      if (gl.strapTexKey !== sKey) {
+        gl.strapTexKey = sKey;
+        const sCanvas = paintStrapTextureCanvas(doc, brandColor, strapWord);
+        const newStrapTex = new THREE.CanvasTexture(sCanvas);
+        newStrapTex.colorSpace = THREE.SRGBColorSpace;
+        newStrapTex.wrapS = THREE.ClampToEdgeWrapping;
+        newStrapTex.wrapT = THREE.RepeatWrapping;
+        newStrapTex.anisotropy = gl.maxAniso;
+        gl.strapTex?.dispose();
+        gl.strapTex = newStrapTex;
+        gl.strapMat.map = newStrapTex;
+        gl.strapMat.needsUpdate = true;
+      }
+
+      const darkObsidian = finishLook.theme !== 'light-pvc';
+      const bodyHex = darkObsidian ? '#191d28' : darkenHex(themePreset.paperColor || '#f8f3f4', 0.94);
+      gl.bodyMat.color.set(bodyHex);
+      gl.bodyMat.roughness = darkObsidian ? 0.42 : 0.3;
+      gl.bodyMat.metalness = darkObsidian ? 0.14 : 0.04;
+      gl.bodyMat.clearcoat = darkObsidian ? 0.75 : 1.0;
+      gl.bodyMat.clearcoatRoughness = darkObsidian ? 0.18 : 0.07;
+
+      gl.foilUniforms.foilStrength.value = finishLook.foil;
+      gl.foilUniforms.foilAspect.value = layout.height / layout.width;
+
+      if (finishLook.foil > 0) {
+        const ff = gl.getFrontFoilMat();
+        const bf = gl.getBackFoilMat();
+        for (const m of [ff, bf]) {
+          m.roughness = finishLook.roughness;
+          m.metalness = finishLook.metalness;
+          m.clearcoat = finishLook.clearcoat;
+          m.clearcoatRoughness = darkObsidian ? 0.2 : 0.06;
+        }
+        gl.frontMesh.material = ff;
+        gl.backMesh.material = bf;
+      } else {
+        gl.frontMesh.material = gl.frontGlossMat;
+        gl.backMesh.material = gl.backGlossMat;
+      }
+    }
+  };
+
+  const renderGl = () => {
+    if (!gl || contextLost) return;
+    const meta = settings.cardMeta || {};
+    const themeKey = meta.themeId || meta.characterId || 'crimson';
+    const themePreset = AI_CREW_CHARACTERS[themeKey] || PASS_THEMES.crimson;
+    const brandColor = meta.themeColor || settings.strapColor || themePreset.themeColor || '#b9343c';
+    const strapWord = String(meta.strapWord || themePreset.strapWord || 'VANE AUDIO').toUpperCase();
+    const watermarkText = String(meta.watermark || 'VANE');
+    const statusText = String(meta.statusLine || `${meta.badge || 'HI-RES'} · ${themePreset.serial}`);
+    const metalLook = METALS[settings.metal] || METALS.silver;
+    const finishLook = FINISHES[settings.finish] || FINISHES.glossy;
+
+    getStaticLayer(brandColor, watermarkText, statusText);
+    syncGlSceneResources(brandColor, strapWord, metalLook, finishLook, themePreset);
+
+    const normal = scratch.c.set(0, 0, 1).applyQuaternion(sim.body.quaternion);
+    if ((normal.z < 0.35 || sim.turn !== 0) && facesDirty.back) paintFace('back');
+    if ((normal.z > -0.35 || sim.turn === 0) && facesDirty.front) paintFace('front');
+    if (faceTexUploaded.front) {
+      gl.frontTex.needsUpdate = true;
+      faceTexUploaded.front = false;
+    }
+    if (faceTexUploaded.back) {
+      gl.backTex.needsUpdate = true;
+      faceTexUploaded.back = false;
+    }
+
+    const vs = getViewSpace();
+    gl.camera.fov = FOV;
+    gl.camera.aspect = view.width / Math.max(1, view.height);
+    gl.camera.position.set(0, 0, vs.camZ);
+    gl.camera.updateProjectionMatrix();
+
+    const body = sim.body;
+    gl.cardGroup.position.set(body.position.x, body.position.y, body.position.z);
+    gl.cardGroup.quaternion.set(body.quaternion.x, body.quaternion.y, body.quaternion.z, body.quaternion.w);
+    gl.cardGroup.updateMatrixWorld(true);
+
+    // Gently hinge metal clasp toward the last strap node without snapping
+    const nPrev = sim.nodes[JOINTS - 1];
+    const nHang = sim.nodes[JOINTS];
+    gl.vDirWorld.set(nPrev.x - nHang.x, nPrev.y - nHang.y, nPrev.z - nHang.z);
+    if (gl.vDirWorld.lengthSq() > 1e-6) {
+      gl.vDirWorld.normalize();
+      gl.qInvCard.copy(gl.cardGroup.quaternion).invert();
+      gl.vDirLocal.copy(gl.vDirWorld).applyQuaternion(gl.qInvCard);
+      gl.vDirLocal.y = Math.max(0.25, gl.vDirLocal.y);
+      gl.vDirLocal.lerp(gl.vUpLocal, 0.38).normalize();
+      gl.qTargetHinge.setFromUnitVectors(gl.vUpLocal, gl.vDirLocal);
+      gl.clampPivot.quaternion.copy(gl.qTargetHinge);
+    } else {
+      gl.clampPivot.quaternion.identity();
+    }
+    gl.clampPivot.updateMatrixWorld(true);
+
+    gl.vClampTopWorld.copy(gl.vClampTopLocal).applyMatrix4(gl.clampPivot.matrixWorld);
+    for (let i = 0; i < JOINTS; i++) {
+      const n = sim.nodes[i];
+      gl.curvePts[i].set(n.x, n.y, n.z);
+    }
+    gl.curvePts[JOINTS].copy(gl.vClampTopWorld);
+
+    // Update 72-segment 3D woven ribbon strap with continuous non-pinching twist
+    const halfW = STRAP_WIDTH * clamp(settings.strapWidth, 0.4, 2) * 0.48;
+    gl.vRightWorld.set(1, 0, 0).applyQuaternion(gl.cardGroup.quaternion);
+    let cardYaw = Math.atan2(-gl.vRightWorld.z, gl.vRightWorld.x);
+    if (Math.abs(sim.twist) > Math.PI * 0.5) {
+      const twoPi = Math.PI * 2;
+      const turns = Math.round((sim.twist - cardYaw) / twoPi);
+      cardYaw += turns * twoPi;
+    }
+
+    for (let i = 0; i < gl.STRAP_ROWS; i++) {
+      const t = i / gl.STRAP_SEGMENTS;
+      gl.strapCurve.getPointAt(t, gl.vPt);
+      gl.strapCurve.getTangentAt(t, gl.vTan);
+      if (gl.vTan.lengthSq() < 1e-8) gl.vTan.set(0, -1, 0);
+      else gl.vTan.normalize();
+
+      const sMix = t * t * (3 - 2 * t);
+      const angle = cardYaw * sMix;
+      gl.vSide.set(Math.cos(angle), 0, -Math.sin(angle));
+      gl.vSide.addScaledVector(gl.vTan, -gl.vSide.dot(gl.vTan));
+      if (gl.vSide.lengthSq() < 1e-6) gl.vSide.copy(gl.vAnchorRight);
+      else gl.vSide.normalize();
+
+      gl.vNorm.crossVectors(gl.vTan, gl.vSide).normalize();
+      const idx = i * 6;
+      gl.strapPos[idx] = gl.vPt.x - gl.vSide.x * halfW;
+      gl.strapPos[idx + 1] = gl.vPt.y - gl.vSide.y * halfW;
+      gl.strapPos[idx + 2] = gl.vPt.z - gl.vSide.z * halfW;
+      gl.strapPos[idx + 3] = gl.vPt.x + gl.vSide.x * halfW;
+      gl.strapPos[idx + 4] = gl.vPt.y + gl.vSide.y * halfW;
+      gl.strapPos[idx + 5] = gl.vPt.z + gl.vSide.z * halfW;
+
+      gl.strapNorm[idx] = gl.vNorm.x;
+      gl.strapNorm[idx + 1] = gl.vNorm.y;
+      gl.strapNorm[idx + 2] = gl.vNorm.z;
+      gl.strapNorm[idx + 3] = gl.vNorm.x;
+      gl.strapNorm[idx + 4] = gl.vNorm.y;
+      gl.strapNorm[idx + 5] = gl.vNorm.z;
+    }
+    gl.strapPosAttr.needsUpdate = true;
+    gl.strapNormAttr.needsUpdate = true;
+
+    try {
+      gl.renderer.render(gl.scene, gl.camera);
+    } catch {
+      if (images.front || images.back) {
+        images.front = null;
+        images.back = null;
+        imagesVersion++;
+        paintFace('front');
+        paintFace('back');
+        gl.frontTex.needsUpdate = true;
+        gl.backTex.needsUpdate = true;
+        faceTexUploaded.front = false;
+        faceTexUploaded.back = false;
+        try { gl.renderer.render(gl.scene, gl.camera); } catch {}
+      }
+    }
+
+    // Update projected 2D hit-test bounds for comfortable mobile padding & gesture math
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    const hw = layout.width * 0.5;
+    const hh = layout.height * 0.5;
+    for (const [cx, cy] of gl.cornerCoords) {
+      gl.vProjCorner.set(cx * hw, cy * hh, 0).applyMatrix4(gl.cardGroup.matrixWorld);
+      gl.vProjCorner.project(gl.camera);
+      const px = (gl.vProjCorner.x * 0.5 + 0.5) * view.width;
+      const py = (-gl.vProjCorner.y * 0.5 + 0.5) * view.height;
+      if (px < minX) minX = px;
+      if (py < minY) minY = py;
+      if (px > maxX) maxX = px;
+      if (py > maxY) maxY = py;
+    }
+    lastCardRect = {
+      x: minX,
+      y: minY,
+      w: Math.max(40, maxX - minX),
+      h: Math.max(40, maxY - minY),
+    };
+
+    if (hintPill) {
+      if (gestureHint) {
+        hintPill.textContent = gestureHint;
+        hintPill.style.background = brandColor;
+        hintPill.hidden = false;
+      } else {
+        hintPill.hidden = true;
+      }
+    }
+  };
+
   const render = () => {
+    if (useWebGL) {
+      renderGl();
+      return;
+    }
     const ctx = stageCanvas.getContext?.('2d');
     if (!ctx) return;
 
@@ -1905,9 +2768,18 @@ export async function mountLanyard(container, initialOptions = {}) {
     ctx.restore();
   };
 
+  const isActive = () =>
+    alive &&
+    visible &&
+    inViewport &&
+    !manuallyPaused &&
+    !contextLost &&
+    !doc.hidden &&
+    doc.visibilityState !== 'hidden';
+
   const tick = (now) => {
     raf = 0;
-    if (!alive || doc.hidden || doc.visibilityState === 'hidden' || !visible) return;
+    if (!isActive()) return;
     const dt = Math.min(1 / 30, Math.max(1 / 240, (now - last) / 1000));
     last = now;
     time += dt;
@@ -1923,13 +2795,20 @@ export async function mountLanyard(container, initialOptions = {}) {
     render();
     const resting =
       !sim.grab && windGain === 0 && (sim.calm > 1.2 || idleFor > IDLE_SETTLE_MS + IDLE_FADE_MS + 8000);
-    if (visible && !doc.hidden && doc.visibilityState !== 'hidden' && !resting) {
+    if (isActive() && !resting) {
       raf = requestAnimationFrame(tick);
     }
   };
 
+  const stopLoop = () => {
+    if (raf && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(raf);
+    }
+    raf = 0;
+  };
+
   const start = () => {
-    if (raf || !visible || !alive || doc.hidden || doc.visibilityState === 'hidden') return;
+    if (raf || !isActive()) return;
     sim.calm = 0;
     last = typeof performance !== 'undefined' ? performance.now() : Date.now();
     if (typeof requestAnimationFrame === 'function') {
@@ -2010,8 +2889,20 @@ export async function mountLanyard(container, initialOptions = {}) {
     }
   };
 
+  const raycastCardHit = (clientX, clientY, rect) => {
+    if (!gl || !rect?.width || !rect?.height) return null;
+    gl.ndcPointer.set(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1
+    );
+    gl.raycaster.setFromCamera(gl.ndcPointer, gl.camera);
+    const hits = gl.raycaster.intersectObjects([gl.bodyMesh, gl.frontMesh, gl.backMesh], false);
+    return hits.length ? hits[0].point : null;
+  };
+
   const hitTestCard = (clientX, clientY) => {
     const rect = stageCanvas.getBoundingClientRect();
+    if (raycastCardHit(clientX, clientY, rect)) return true;
     const x = clientX - rect.left;
     const y = clientY - rect.top;
     const pad = 28;
@@ -2028,17 +2919,27 @@ export async function mountLanyard(container, initialOptions = {}) {
 
   const onPointerDown = (event) => {
     if (!settings.interactive || (event.button != null && event.button > 0)) return;
-    if (!hitTestCard(event.clientX, event.clientY)) return;
-    touch();
     const rect = stageCanvas.getBoundingClientRect();
-    const vs = getViewSpace();
-    const relX = event.clientX - rect.left - (lastCardRect.x + lastCardRect.w * 0.5);
-    const relY = event.clientY - rect.top - (lastCardRect.y + lastCardRect.h * 0.5);
-    const { dx, dy } = unprojectDelta(relX, relY, vs);
-    const worldHit = new Vec3(sim.body.position.x + dx, sim.body.position.y + dy, sim.body.position.z);
+    const rayPt = raycastCardHit(event.clientX, event.clientY, rect);
+    if (!rayPt && !hitTestCard(event.clientX, event.clientY)) return;
+    touch();
+    let worldHit;
+    if (rayPt) {
+      worldHit = new Vec3(rayPt.x, rayPt.y, rayPt.z);
+    } else {
+      const vs = getViewSpace();
+      const relX = event.clientX - rect.left - (lastCardRect.x + lastCardRect.w * 0.5);
+      const relY = event.clientY - rect.top - (lastCardRect.y + lastCardRect.h * 0.5);
+      const { dx, dy } = unprojectDelta(relX, relY, vs);
+      worldHit = new Vec3(sim.body.position.x + dx, sim.body.position.y + dy, sim.body.position.z);
+    }
+    const localOffset = worldHit
+      .clone()
+      .sub(sim.body.position)
+      .applyQuaternion(sim.body.quaternion.clone().invert());
     const nowMs = Date.now();
     sim.grab = {
-      local: new Vec3(dx, dy, 0).applyQuaternion(sim.body.quaternion.clone().invert()),
+      local: localOffset,
       rotation: sim.body.quaternion.clone(),
       from: worldHit.clone(),
       target: worldHit.clone(),
@@ -2197,6 +3098,28 @@ export async function mountLanyard(container, initialOptions = {}) {
   stageCanvas.addEventListener('pointercancel', onPointerUp);
   stageCanvas.addEventListener('lostpointercapture', onPointerUp);
 
+  const onContextLost = (event) => {
+    event.preventDefault?.();
+    contextLost = true;
+    stopLoop();
+  };
+  const onContextRestored = () => {
+    contextLost = false;
+    if (gl) {
+      gl.geomKey = '';
+      gl.matKey = '';
+      gl.strapTexKey = '';
+      faceTexUploaded.front = true;
+      faceTexUploaded.back = true;
+    }
+    render();
+    start();
+  };
+  if (useWebGL) {
+    stageCanvas.addEventListener('webglcontextlost', onContextLost);
+    stageCanvas.addEventListener('webglcontextrestored', onContextRestored);
+  }
+
   const resize = () => {
     const cw = Math.max(240, container.clientWidth || 310);
     const ch = Math.max(280, container.clientHeight || 360);
@@ -2204,8 +3127,13 @@ export async function mountLanyard(container, initialOptions = {}) {
     view.width = cw;
     view.height = ch;
     view.dpr = dpr;
-    stageCanvas.width = Math.round(cw * dpr);
-    stageCanvas.height = Math.round(ch * dpr);
+    if (gl) {
+      gl.renderer.setPixelRatio(dpr);
+      gl.renderer.setSize(cw, ch, false);
+    } else {
+      stageCanvas.width = Math.round(cw * dpr);
+      stageCanvas.height = Math.round(ch * dpr);
+    }
     apply();
   };
 
@@ -2213,13 +3141,23 @@ export async function mountLanyard(container, initialOptions = {}) {
     typeof ResizeObserver !== 'undefined' ? new ResizeObserver(resize) : null;
   resizeObserver?.observe(container);
 
+  const intersectionObserver =
+    typeof IntersectionObserver !== 'undefined'
+      ? new IntersectionObserver(
+          (entries) => {
+            inViewport = entries.some((entry) => entry.isIntersecting);
+            if (!inViewport) stopLoop();
+            else start();
+          },
+          { threshold: 0.02 }
+        )
+      : null;
+  intersectionObserver?.observe(container);
+
   const onVisibility = () => {
     if (doc.hidden || doc.visibilityState === 'hidden') {
-      if (raf && typeof cancelAnimationFrame === 'function') {
-        cancelAnimationFrame(raf);
-        raf = 0;
-      }
-    } else if (visible) {
+      stopLoop();
+    } else if (isActive()) {
       start();
     }
   };
@@ -2237,7 +3175,7 @@ export async function mountLanyard(container, initialOptions = {}) {
       if (sim.grab || Date.now() < flingBoostUntil) return;
       if (Math.abs(clamped - lastPaintedProgress) < 0.025) return;
       lastPaintedProgress = clamped;
-      if (paintFaces() && !raf) render();
+      if (paintFaces() && !raf && isActive()) render();
     },
     update(nextProps = {}) {
       if (!alive) return;
@@ -2274,7 +3212,10 @@ export async function mountLanyard(container, initialOptions = {}) {
           placed
         ) {
           layout = cardLayout(settings.orientation, settings.cornerRadius);
-          if (paintFaces() && !raf) render();
+          const didFace = paintFaces();
+          if ((didFace || nextProps.strapColor || nextProps.metal || nextProps.finish) && !raf && isActive()) {
+            render();
+          }
           return;
         }
         apply();
@@ -2317,22 +3258,38 @@ export async function mountLanyard(container, initialOptions = {}) {
     getSimulation() {
       return sim;
     },
+    pause() {
+      manuallyPaused = true;
+      stopLoop();
+    },
+    resume() {
+      if (!alive) return;
+      manuallyPaused = false;
+      if (isActive()) {
+        render();
+        start();
+      }
+    },
     destroy() {
       if (!alive) return;
       alive = false;
       clearTimeout(pendingUpdateTimer);
-      if (raf && typeof cancelAnimationFrame === 'function') {
-        cancelAnimationFrame(raf);
-      }
-      raf = 0;
+      stopLoop();
       resizeObserver?.disconnect();
+      intersectionObserver?.disconnect();
       doc.removeEventListener('visibilitychange', onVisibility);
+      if (useWebGL) {
+        stageCanvas.removeEventListener('webglcontextlost', onContextLost);
+        stageCanvas.removeEventListener('webglcontextrestored', onContextRestored);
+      }
       stageCanvas.removeEventListener('pointerdown', onPointerDown);
       stageCanvas.removeEventListener('pointermove', onPointerMove);
       stageCanvas.removeEventListener('pointerup', onPointerUp);
       stageCanvas.removeEventListener('pointercancel', onPointerUp);
       stageCanvas.removeEventListener('lostpointercapture', onPointerUp);
-      if (stageCanvas.parentNode) stageCanvas.parentNode.removeChild(stageCanvas);
+      gl?.dispose();
+      gl = null;
+      container.replaceChildren();
     },
   };
 }

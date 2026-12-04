@@ -433,10 +433,16 @@ export function initGlassIcons(railEl, options = {}) {
   const radius = Math.round(
     size * (0.14 + Math.max(0, Math.min(1, roundness)) * 0.36)
   );
-  const maps = buildMaps(size, radius, bevel);
   const frostPx = Math.round(2 + Math.max(0, Math.min(1, frost)) * 22);
   const scalePx = Math.round(Math.max(0, Math.min(1, refraction)) * 38);
   const dispPx = Math.round(Math.max(0, Math.min(1, dispersion)) * 5);
+  const isPassSkin = () =>
+    typeof document !== 'undefined' && document.documentElement?.dataset?.passSkin === 'true';
+
+  let maps = isPassSkin()
+    ? { refractionUrl: '', shineUrl: '', shadeUrl: '' }
+    : buildMaps(size, radius, bevel);
+  let effectsReady = Boolean(!isPassSkin());
 
   railEl.classList.add('glass-icons', 'dock');
   railEl.dataset.plate = plate;
@@ -450,9 +456,35 @@ export function initGlassIcons(railEl, options = {}) {
   railEl.style.setProperty('--gi-radius', `${radius}px`);
   railEl.style.setProperty('--gi-icon-color', iconColor);
 
-  // Inject SVG displacement filter for refractive glass edge bending
+  const ensureEffectsBuilt = () => {
+    if (effectsReady || isPassSkin()) return;
+    effectsReady = true;
+    maps = buildMaps(size, radius, bevel);
+    let filterSvg = railEl.querySelector('.gi-svg-defs');
+    if (!filterSvg && typeof document !== 'undefined') {
+      filterSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      filterSvg.setAttribute('class', 'gi-svg-defs');
+      filterSvg.setAttribute('width', '0');
+      filterSvg.setAttribute('height', '0');
+      filterSvg.setAttribute('aria-hidden', 'true');
+      if (maps.refractionUrl) {
+        filterSvg.innerHTML = `<defs><filter id="${uid}-refract" x="-20%" y="-20%" width="140%" height="140%" color-interpolation-filters="sRGB"><feImage href="${maps.refractionUrl}" x="0" y="0" width="${size}" height="${size}" preserveAspectRatio="none" result="dispMap"/><feDisplacementMap in="SourceGraphic" in2="dispMap" scale="${scalePx}" xChannelSelector="R" yChannelSelector="G" result="displaced"/><feGaussianBlur in="displaced" stdDeviation="${(frost * 5.5).toFixed(2)}" result="frosted"/></filter></defs>`;
+      }
+      if (typeof railEl.prepend === 'function') railEl.prepend(filterSvg);
+      else if (typeof railEl.insertBefore === 'function') railEl.insertBefore(filterSvg, railEl.firstChild);
+      else railEl.appendChild?.(filterSvg);
+    }
+    for (const btn of railEl.querySelectorAll('button')) {
+      const shEl = btn.querySelector('.gi-shine');
+      const sdEl = btn.querySelector('.gi-shade');
+      if (shEl && maps.shineUrl && !shEl.style.backgroundImage) shEl.style.backgroundImage = `url(${maps.shineUrl})`;
+      if (sdEl && maps.shadeUrl && !sdEl.style.backgroundImage) sdEl.style.backgroundImage = `url(${maps.shadeUrl})`;
+    }
+  };
+
+  // Inject SVG displacement filter for refractive glass edge bending (skipped under Pass Skin)
   let filterSvg = railEl.querySelector('.gi-svg-defs');
-  if (!filterSvg && typeof document !== 'undefined') {
+  if (!isPassSkin() && !filterSvg && typeof document !== 'undefined') {
     filterSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     filterSvg.setAttribute('class', 'gi-svg-defs');
     filterSvg.setAttribute('width', '0');
@@ -631,6 +663,8 @@ export function initGlassIcons(railEl, options = {}) {
   };
 
   const kick = () => {
+    if (isPassSkin()) return;
+    ensureEffectsBuilt();
     if (!rafId && typeof requestAnimationFrame === 'function') {
       lastT = 0;
       rafId = requestAnimationFrame(tick);
