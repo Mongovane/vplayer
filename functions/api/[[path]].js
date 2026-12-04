@@ -2486,25 +2486,6 @@ function refererForHost(urlObj) {
 }
 
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
-const KNOWN_COVER_HOST_SUFFIXES = [
-  'music.126.net',
-  '126.net',
-  'gtimg.cn',
-  'gtimg.com',
-  'y.qq.com',
-  'kugou.com',
-  'kuwo.cn',
-  'migu.cn',
-  'qianqian.com',
-  'chksz.com',
-  'qhimg.com',
-  'bdstatic.com',
-];
-
-function isKnownCoverHost(hostname) {
-  const h = String(hostname || '').toLowerCase().replace(/\.$/, '');
-  return KNOWN_COVER_HOST_SUFFIXES.some((suf) => h === suf || h.endsWith(`.${suf}`));
-}
 
 /**
  * Fetch an external public URL while manually validating every redirect hop
@@ -2630,24 +2611,20 @@ async function relayImage(ctx, target) {
     return fail('image 需要合法的公网 http/https url 参数', 400);
   }
 
-  // Non-music external cover URLs require an authenticated member session when
-  // membership is enabled, preventing anonymous CDN/bandwidth proxy abuse.
-  if (!isKnownCoverHost(url.hostname) && ctx.env && membersReady(ctx.env)) {
-    const anyMember = await ctx.env.DB.prepare('SELECT 1 FROM members LIMIT 1').first().catch(() => null);
-    if (anyMember) {
-      const member = ctx.request ? await memberFromRequest(ctx.env, ctx.request) : null;
-      if (!member) return fail('非白名单封面地址需要登录访问', 401);
-    }
-  }
-
-  const key = new Request(`https://cover.cache/v2/${encodeURIComponent(url.toString())}`);
+  const key = new Request(`https://cover.cache/v3/${encodeURIComponent(url.toString())}`);
   const cache = typeof caches !== 'undefined' ? caches.default : null;
   const hit = cache ? await cache.match(key) : null;
   if (hit) return hit;
 
   const fetched = await fetchPublicSafe(
     url,
-    { headers: { 'user-agent': 'Mozilla/5.0' }, signal: ctx.request?.signal },
+    {
+      headers: {
+        'user-agent': 'Mozilla/5.0',
+        accept: 'image/avif,image/webp,image/png,image/jpeg,image/*;q=0.8,*/*;q=0.5',
+      },
+      signal: ctx.request?.signal,
+    },
     3
   );
   if (!fetched.ok) return fetched.response;
@@ -2662,7 +2639,7 @@ async function relayImage(ctx, target) {
     res.body?.cancel?.().catch?.(() => {});
     return fail('不支持的封面图片类型', 415);
   }
-  const safeCtMatch = upstreamCt.match(/^image\/(jpeg|png|webp|gif|avif)/i);
+  const safeCtMatch = upstreamCt.match(/^image\/(jpeg|jpg|pjpeg|png|x-png|webp|gif|avif|bmp)/i);
   if (upstreamCt && !safeCtMatch && !/^application\/octet-stream|^binary\/octet-stream/i.test(upstreamCt)) {
     res.body?.cancel?.().catch?.(() => {});
     return fail('上游返回非位图封面格式', 415);
@@ -2678,7 +2655,13 @@ async function relayImage(ctx, target) {
     return fail('封面图片读取失败或超过 8 MB 限制', 413);
   }
 
-  const finalCt = safeCtMatch ? `image/${safeCtMatch[1].toLowerCase()}` : 'image/jpeg';
+  let finalCt = 'image/jpeg';
+  if (safeCtMatch) {
+    const sub = safeCtMatch[1].toLowerCase();
+    if (sub === 'jpg' || sub === 'pjpeg') finalCt = 'image/jpeg';
+    else if (sub === 'x-png') finalCt = 'image/png';
+    else finalCt = `image/${sub}`;
+  }
   const out = new Response(bytes, {
     status: 200,
     headers: {
@@ -2988,7 +2971,7 @@ export async function onRequest(context) {
     }
 
     if (route === 'stream') return await relayAudio(request, q.get('url'));
-    if (route === 'image') return await relayImage({ waitUntil, env, request }, q.get('url'));
+    if (route === 'image') return await relayImage({ waitUntil: (p) => waitUntil(p), request }, q.get('url'));
 
     // Test every backend in the fallback pool against a platform-compatible song,
     // plus optional end-to-end full-pipeline verification (`?deep=1`) across Search + Lyric + Playback/Ingest.

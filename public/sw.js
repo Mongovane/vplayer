@@ -1,4 +1,4 @@
-// build: lanyard-mingpai-v168
+// build: lanyard-mingpai-v169
 /**
  * sw.js
  *
@@ -16,8 +16,8 @@
  *     because Range requests and a Cache Storage entry do not mix
  */
 
-const CACHE = 'vplayer-runtime-v168';
-const COVER_CACHE = 'vplayer-covers-v2';
+const CACHE = 'vplayer-runtime-v169';
+const COVER_CACHE = 'vplayer-covers-v3';
 const MAX_COVER_ENTRIES = 240;
 const SHELL = [
   '/',
@@ -68,7 +68,12 @@ self.addEventListener('activate', (event) => {
       const names = await caches.keys();
       await Promise.all(
         names
-          .filter((n) => (n.startsWith('vplayer-runtime-') && n !== CACHE) || n === 'vplayer-covers-v1')
+          .filter(
+            (n) =>
+              (n.startsWith('vplayer-runtime-') && n !== CACHE) ||
+              n === 'vplayer-covers-v1' ||
+              n === 'vplayer-covers-v2'
+          )
           .map((n) => caches.delete(n))
       );
       if (self.registration.navigationPreload) {
@@ -178,26 +183,36 @@ self.addEventListener('fetch', (event) => {
   if (url.pathname === '/api/image') {
     event.respondWith(
       (async () => {
-        const cache = await caches.open(COVER_CACHE);
-        const keyUrl = new URL(url.href);
-        keyUrl.searchParams.delete('token');
-        const cacheKey = keyUrl.toString();
-        const hit = await cache.match(cacheKey);
-        if (hit) {
-          const hitCt = (hit.headers.get('content-type') || '').toLowerCase();
-          if (!hitCt.includes('svg') && !hitCt.includes('html')) return hit;
-          await cache.delete(cacheKey).catch(() => {});
+        let cache = null;
+        let cacheKey = url.href;
+        try {
+          cache = await caches.open(COVER_CACHE);
+          const keyUrl = new URL(url.href);
+          keyUrl.searchParams.delete('token');
+          cacheKey = keyUrl.toString();
+          const hit = await cache.match(cacheKey);
+          if (hit) {
+            const hitCt = (hit.headers.get('content-type') || '').toLowerCase();
+            if (!hitCt.includes('svg') && !hitCt.includes('html')) return hit;
+            await cache.delete(cacheKey).catch(() => {});
+          }
+        } catch {
+          cache = null;
         }
         try {
           const res = await fetch(request);
           const ct = (res.headers.get('content-type') || '').toLowerCase();
-          if (res.ok && !ct.includes('svg') && !ct.includes('html')) {
-            await cache.put(cacheKey, res.clone());
-            event.waitUntil(pruneCoverCache(cache));
+          if (cache && res.ok && !ct.includes('svg') && !ct.includes('html')) {
+            try {
+              await cache.put(cacheKey, res.clone());
+              await pruneCoverCache(cache);
+            } catch {
+              /* Ignore Cache Storage quota errors; still return fetched cover */
+            }
           }
           return res;
         } catch {
-          return caches.match('/img/vane-512.png') || Response.error();
+          return (await caches.match('/img/vane-512.png')) || Response.error();
         }
       })()
     );

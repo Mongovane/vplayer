@@ -1095,6 +1095,12 @@ await test("Security regressions: /api/image blocks SVG XSS & SSRF redirects, /a
           headers: { location: "http://127.0.0.1:8080/internal" },
         });
       }
+      if (s.includes("jpg-cover.jpg")) {
+        return new Response(new Uint8Array([0xff, 0xd8, 0xff, 0xd9]), {
+          status: 200,
+          headers: { "content-type": "image/jpg" },
+        });
+      }
       if (s.includes("valid-cover.jpg")) {
         return new Response(new Uint8Array([0xff, 0xd8, 0xff, 0xd9]), {
           status: 200,
@@ -1126,13 +1132,12 @@ await test("Security regressions: /api/image blocks SVG XSS & SSRF redirects, /a
     assert.equal(okImgRes.headers.get("content-security-policy"), "default-src 'none'; sandbox");
     assert.equal(okImgRes.headers.get("x-content-type-options"), "nosniff");
 
-    const anonNonCdn = await call(state, `image?url=${encodeURIComponent("https://evil.example.org/valid-cover.jpg")}`);
-    assert.equal(anonNonCdn.status, 401, "non-music external hosts on /api/image must require member login when members exist");
+    const jpgCoverRes = await call(state, `image?url=${encodeURIComponent("https://imge.kugou.com/jpg-cover.jpg")}`);
+    assert.equal(jpgCoverRes.status, 200, "relayImage must normalize image/jpg responses to image/jpeg");
+    assert.equal(jpgCoverRes.headers.get("content-type"), "image/jpeg");
 
-    const memberNonCdn = await call(state, `image?url=${encodeURIComponent("https://evil.example.org/valid-cover.jpg")}`, {
-      token: "member-token",
-    });
-    assert.equal(memberNonCdn.status, 200);
+    const customCdnRes = await call(state, `image?url=${encodeURIComponent("https://p.qpic.cn/valid-cover.jpg")}`);
+    assert.equal(customCdnRes.status, 200, "public raster music covers on third-party CDNs must render without query tokens");
 
     // 2. /api/stream: blocks 302 redirect to metadata/private IP & rejects text/html
     const redirAudioRes = await call(state, `stream?url=${encodeURIComponent("https://cdn.example.com/redir-audio.mp3")}`, {
