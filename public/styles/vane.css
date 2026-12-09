@@ -2275,12 +2275,18 @@ html.is-booting *::after {
   place-items: center;
   padding: var(--gap-4);
   opacity: 0;
+  visibility: hidden;
   pointer-events: none;
-  transition: opacity var(--dur-base);
+  transition: opacity var(--dur-base), visibility var(--dur-base);
 }
 .scrim.is-open {
   opacity: 1;
+  visibility: visible;
   pointer-events: auto;
+}
+.scrim:not(.is-open),
+.scrim:not(.is-open) * {
+  pointer-events: none !important;
 }
 
 .sheet {
@@ -6056,10 +6062,10 @@ body {
 
 .vp-crew-char-btn {
   flex: 0 0 auto;
-  height: 24px;
-  padding: 0 9px;
+  height: 22px;
+  padding: 0 8px;
   border-radius: 999px;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
   color: rgba(39, 23, 27, 0.74);
   background: rgba(255, 255, 255, 0.76);
@@ -6539,10 +6545,25 @@ html[data-pass-skin="true"] #settingsScrim.ov {
   }
 }
 
-@media (max-width: 900px) and (pointer: coarse) {
+@media (max-width: 900px) {
   .desktop-only-sep,
   #volBtn {
     display: none !important;
+  }
+  html[data-pass-skin="true"] .readout__strip.bd {
+    gap: 6px !important;
+    padding: 2px 10px !important;
+    max-width: calc(100vw - 24px) !important;
+    letter-spacing: 0.08em !important;
+  }
+  #settingsScrim .sn {
+    flex-wrap: wrap;
+    gap: 4px 10px;
+  }
+  .panel.card .chartstrip {
+    padding-right: 18px !important;
+    -webkit-mask-image: linear-gradient(90deg, #000 0px, #000 calc(100% - 16px), transparent 100%);
+    mask-image: linear-gradient(90deg, #000 0px, #000 calc(100% - 16px), transparent 100%);
   }
 }
 
@@ -6665,6 +6686,7 @@ html[data-pass-skin="true"] .ticker__next {
 }
 
 html[data-pass-skin="true"] .readout__strip.bd {
+  gap: 8px !important;
   background: rgba(255, 255, 255, 0.82) !important;
   border: 1px solid color-mix(in srgb, var(--crew-brand, #b9343c) 18%, rgba(39, 23, 27, 0.08)) !important;
   box-shadow: 0 6px 16px -6px rgba(39, 23, 27, 0.1) !important;
@@ -6675,6 +6697,19 @@ html[data-pass-skin="true"] .readout__strip.bd {
 
 html[data-pass-skin="true"] .readout__strip .chip {
   color: var(--crew-ink, #27171b) !important;
+}
+
+html[data-pass-skin="true"] .readout__strip #qualityChip {
+  min-width: 0 !important;
+  max-width: 175px !important;
+}
+html[data-pass-skin="true"] .readout__strip #qualityText {
+  display: inline-block;
+  max-width: 145px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
 }
 
 html[data-pass-skin="true"] .readout__strip #qualityChip,

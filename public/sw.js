@@ -1,4 +1,4 @@
-// build: lanyard-mingpai-v170
+// build: lanyard-mingpai-v171
 /**
  * sw.js
  *
@@ -16,7 +16,7 @@
  *     because Range requests and a Cache Storage entry do not mix
  */
 
-const CACHE = 'vplayer-runtime-v170';
+const CACHE = 'vplayer-runtime-v171';
 const COVER_CACHE = 'vplayer-covers-v3';
 const MAX_COVER_ENTRIES = 240;
 const SHELL = [

@@ -227,13 +227,74 @@ function lxPool(env = {}) {
 
 const lxConfigured = (env) => lxPool(env).length > 0;
 
-/** Validate a resolved playback URL, rejecting empty or 404 placeholder URLs. */
+/** Validate a resolved playback URL, rejecting empty, un-vkeyed QQ hosts, bare root paths, or 404 placeholder URLs. */
 function isValidPlayableUrl(u) {
   if (typeof u !== 'string' || !/^https?:\/\//i.test(u) || /\/404(?:\?|$)/i.test(u)) return false;
-  if (/qqmusic\.qq\.com/i.test(u)) {
-    if (!/[?&]vkey=[^&\s]+/i.test(u)) return false;
+  let parsed;
+  try {
+    parsed = new URL(u);
+  } catch {
+    return false;
   }
+  const host = parsed.hostname.toLowerCase();
+  if ((host.includes('qqmusic.qq.com') || host.includes('tc.qq.com')) && !/[?&]vkey=[^&\s]+/i.test(u)) {
+    return false;
+  }
+  if (parsed.pathname === '/' && !parsed.search) return false;
   return true;
+}
+
+const isRedirectorPlaceholder = (u) =>
+  /music\.163\.com\/song\/media\/outer\/url/i.test(u) || /^https?:\/\/api\.injahow\.cn\/meting(?:\/|\?|$)/i.test(u);
+
+/**
+ * Resolve known redirect wrappers (e.g. `music.163.com/song/media/outer/url`) up to 3 hops,
+ * rejecting `/404` or HTML error pages before claiming playback success.
+ * Direct CDN media URLs pass through immediately with zero extra fetches.
+ */
+async function verifyPlayableCandidateUrl(u, signal) {
+  if (!isValidPlayableUrl(u)) return '';
+  if (!isRedirectorPlaceholder(u)) return u;
+
+  let cur = u;
+  for (let hop = 0; hop < 3; hop++) {
+    const sub = withBackendTimeout(signal, 2400);
+    try {
+      const res = await fetch(cur, {
+        method: 'GET',
+        redirect: 'manual',
+        signal: sub.signal,
+        headers: {
+          'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+          range: 'bytes=0-15',
+        },
+      });
+      if (res.status >= 300 && res.status < 400) {
+        const rawLoc = (res.headers.get('location') || '').trim();
+        if (!rawLoc) return '';
+        let nextUrl;
+        try {
+          nextUrl = new URL(rawLoc, cur).toString();
+        } catch {
+          return '';
+        }
+        if (!isValidPlayableUrl(nextUrl)) return '';
+        if (!isRedirectorPlaceholder(nextUrl)) return nextUrl;
+        cur = nextUrl;
+        continue;
+      }
+      if (!res.ok) return '';
+      const ct = (res.headers.get('content-type') || '').toLowerCase();
+      if (ct.includes('text/html') || ct.includes('application/json') || ct.includes('text/plain')) return '';
+      return cur;
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      return '';
+    } finally {
+      sub.cleanup();
+    }
+  }
+  return '';
 }
 
 /** Pull the url out of whatever shape a backend returns. */
@@ -490,7 +551,8 @@ async function fetchGdApiUrl(gdSrc, songId, quality, signal) {
       rawUrl = `https://music-api.gdstudio.xyz${rawUrl}`;
     }
     const found = extractLxUrl({ ...body, url: rawUrl });
-    if (found) return found;
+    const verified = found ? await verifyPlayableCandidateUrl(found, signal) : '';
+    if (verified) return verified;
   }
   return '';
 }
@@ -513,17 +575,20 @@ async function fetchMetingUrl(base, srv, songId, quality, signal) {
   });
   if (res.status >= 300 && res.status < 400) {
     const loc = (res.headers.get('location') || '').trim();
-    if (isValidPlayableUrl(loc)) return loc;
+    const verified = await verifyPlayableCandidateUrl(loc, signal);
+    if (verified) return verified;
     throw new Error('重定向到无效地址');
   }
   if (!res.ok) throw new Error(`返回 ${res.status}`);
   const text = (await res.text().catch(() => '')).trim();
   if (!text) return '';
+  let candidate = '';
   try {
-    return extractLxUrl(JSON.parse(text));
+    candidate = extractLxUrl(JSON.parse(text));
   } catch {
-    return extractLxUrl(text);
+    candidate = extractLxUrl(text);
   }
+  return candidate ? verifyPlayableCandidateUrl(candidate, signal) : '';
 }
 
 /**
@@ -592,11 +657,22 @@ async function resolveCrossSourceUrl(keyword, quality = '320k', signal, targetDu
     const d = await ncmSearchRes.json().catch(() => null);
     const songs = Array.isArray(d?.result?.songs) ? d.result.songs : [];
     if (songs.length) {
+      const wantArtist = String(hintMeta?.artist || '')
+        .split(/\s*[\/,，、&]\s*/)[0]
+        ?.trim()
+        .toLowerCase() || '';
       const scored = songs.map((s, idx) => {
         let score = 0;
         const sName = String(s.name || '').toLowerCase();
-        if (!wantLiveOrRemix && /live|remix|伴奏|inst|demo|cover|翻唱/i.test(sName)) {
-          score -= 45;
+        if (!wantLiveOrRemix && /原唱|翻唱|cover|live|remix|伴奏|inst|demo|钢琴版|吉他版|纯音乐|女声版|男声版/i.test(sName)) {
+          score -= 80;
+        }
+        const sArtists = (Array.isArray(s.ar) ? s.ar : Array.isArray(s.artists) ? s.artists : [])
+          .map((a) => String(a?.name || '').toLowerCase())
+          .join(' ');
+        if (wantArtist && sArtists) {
+          if (sArtists.includes(wantArtist)) score += 60;
+          else score -= 65;
         }
         const sDur = s.dt ? Math.round(Number(s.dt) / 1000) : 0;
         if (targetDur > 20 && sDur > 20) {
@@ -608,11 +684,12 @@ async function resolveCrossSourceUrl(keyword, quality = '320k', signal, targetDu
         return { s, sDur, score: score - idx * 3 };
       });
       scored.sort((a, b) => b.score - a.score);
-      const best = scored[0]?.s || songs[0];
+      const bestEntry = scored[0];
+      const best = (!hintMeta?.strictOriginal || (bestEntry && bestEntry.score >= 0)) ? (bestEntry?.s || songs[0]) : null;
       if (best?.id) {
         wyId = String(best.id);
         cover = https(best.al?.picUrl || best.album?.picUrl || '');
-        matchedDuration = scored[0]?.sDur || null;
+        matchedDuration = bestEntry?.sDur || null;
       }
     }
   }
@@ -976,7 +1053,8 @@ async function askLxBackend(backend, src, songId, quality, callerSignal, hintMet
           rawUrl = `https://${parsedHost}${rawUrl}`;
         }
         const found = extractLxUrl({ ...body, url: rawUrl });
-        if (found) return found;
+        const verified = found ? await verifyPlayableCandidateUrl(found, signal) : '';
+        if (verified) return verified;
       }
       throw new Error(`${backend.name} 没有返回地址`);
     }
@@ -1002,7 +1080,8 @@ async function askLxBackend(backend, src, songId, quality, callerSignal, hintMet
           const body = await res.json().catch(() => null);
           const item = Array.isArray(body?.data) ? body.data[0] : body?.data;
           if (item && isValidPlayableUrl(item.url) && !item.freeTrialInfo) {
-            return item.url;
+            const verifiedV1 = await verifyPlayableCandidateUrl(item.url, sub.signal);
+            if (verifiedV1) return verifiedV1;
           }
           const matchRes = await fetch(
             `${hostBase}/song/url/match?id=${encodeURIComponent(songId)}&randomCNIP=true`,
@@ -1017,7 +1096,8 @@ async function askLxBackend(backend, src, songId, quality, callerSignal, hintMet
           if (matchRes?.ok) {
             const matchBody = await matchRes.json().catch(() => null);
             const matched = extractLxUrl(matchBody);
-            if (matched) return matched;
+            const verifiedMatch = matched ? await verifyPlayableCandidateUrl(matched, sub.signal) : '';
+            if (verifiedMatch) return verifiedMatch;
           }
           return '';
         } finally {
@@ -1066,18 +1146,20 @@ async function askLxBackend(backend, src, songId, quality, callerSignal, hintMet
         });
         if (res.status >= 300 && res.status < 400) {
           const loc = (res.headers.get('location') || '').trim();
-          if (isValidPlayableUrl(loc)) return loc;
+          const verified = await verifyPlayableCandidateUrl(loc, sub.signal);
+          if (verified) return verified;
         }
         if (res.ok) {
           const text = (await res.text().catch(() => '')).trim();
           if (text) {
+            let found = '';
             try {
-              const found = extractLxUrl(JSON.parse(text));
-              if (found) return found;
+              found = extractLxUrl(JSON.parse(text));
             } catch {
-              const found = extractLxUrl(text);
-              if (found) return found;
+              found = extractLxUrl(text);
             }
+            const verified = found ? await verifyPlayableCandidateUrl(found, sub.signal) : '';
+            if (verified) return verified;
           }
         }
       } catch (err) {
@@ -1112,7 +1194,8 @@ async function askLxBackend(backend, src, songId, quality, callerSignal, hintMet
       });
       if (res.status >= 300 && res.status < 400) {
         const loc = (res.headers.get('location') || '').trim();
-        if (isValidPlayableUrl(loc)) return loc;
+        const verified = await verifyPlayableCandidateUrl(loc, signal);
+        if (verified) return verified;
         throw new Error(`${backend.name} 重定向到无效地址`);
       }
       if (!res.ok) {
@@ -1126,15 +1209,15 @@ async function askLxBackend(backend, src, songId, quality, callerSignal, hintMet
       }
       const text = (await res.text().catch(() => '')).trim();
       if (!text) throw new Error(`${backend.name} 没有返回地址`);
+      let found = '';
       try {
-        const parsed = JSON.parse(text);
-        const found = extractLxUrl(parsed);
-        if (found) return found;
+        found = extractLxUrl(JSON.parse(text));
       } catch {
-        const found = extractLxUrl(text);
-        if (found) return found;
+        found = extractLxUrl(text);
       }
-      throw new Error(`${backend.name} 没有返回地址`);
+      const verified = found ? await verifyPlayableCandidateUrl(found, signal) : '';
+      if (verified) return verified;
+      throw new Error(`${backend.name} 没有返回有效音源`);
     }
 
     const headers = {
@@ -1162,8 +1245,9 @@ async function askLxBackend(backend, src, songId, quality, callerSignal, hintMet
       }
       const body = await res.json().catch(() => null);
       const url = extractLxUrl(body);
-      if (!url) throw new Error(`${backend.name} 没有返回地址`);
-      return url;
+      const verified = url ? await verifyPlayableCandidateUrl(url, signal) : '';
+      if (!verified) throw new Error(`${backend.name} 没有返回地址`);
+      return verified;
     }
 
     const prefix = backend.prefix || '';
@@ -1306,7 +1390,7 @@ async function resolveViaLx(env, origin, id, level, signal, startAt = 0, hintMet
   // Final safety net for QQ / KuGou tracks when hintMeta (name + artist) is known:
   const keyword = [hintMeta?.name, hintMeta?.artist].filter(Boolean).join(' ').trim();
   if ((src === 'tx' || src === 'kg') && keyword) {
-    const matched = await resolveCrossSourceUrl(keyword, quality, signal, hintMeta?.duration).catch(() => null);
+    const matched = await resolveCrossSourceUrl(keyword, quality, signal, hintMeta?.duration, hintMeta).catch(() => null);
     if (matched?.url) {
       const url = matched.url;
       return {
@@ -1481,9 +1565,8 @@ async function fetchQqSearchDirect(q, limit = 30, offset = 0, signal) {
   // 2. c.y.qq.com & shc.y.qq.com client_search_cp fallback
   for (const host of ['https://c.y.qq.com', 'https://shc.y.qq.com']) {
     const cUrl =
-      `${host}/soso/fcgi-bin/client_search_cp?ct=24&qqmusic_ver=1298&new_json=1` +
-      `&remoteplace=txt.yqq.song&t=0&aggr=1&cr=1&catZhida=1&lossless=0&flag_qc=0` +
-      `&p=${page}&n=${count}&w=${encodeURIComponent(q)}&format=json&inCharset=utf8&outCharset=utf-8`;
+      `${host}/soso/fcgi-bin/client_search_cp?ct=24&qqmusic_ver=1298` +
+      `&p=${page}&n=${count}&w=${encodeURIComponent(q)}&format=json&t=0&aggr=1&cr=1&lossless=1&inCharset=utf8&outCharset=utf-8`;
     const sub2 = withBackendTimeout(signal, 2000);
     const cRes = await fetch(cUrl, {
       signal: sub2.signal,
@@ -1891,8 +1974,39 @@ async function search(env, q, source, { limit = 30, offset = 0, via = '' } = {},
   }
 
   if (via === 'lx') {
+    const csRes = await fetch(
+      `https://music.163.com/api/cloudsearch/pc?s=${encodeURIComponent(q)}&type=1&limit=${limit}&offset=${offset}`,
+      {
+        signal,
+        headers: {
+          referer: 'https://music.163.com/',
+          'user-agent': 'Mozilla/5.0',
+          ...CN_IP_HEADERS,
+          cookie: 'os=pc; appver=8.9.70; NMTID=00O',
+        },
+      }
+    ).catch(() => null);
+    if (csRes?.ok) {
+      const cd = await csRes.json().catch(() => null);
+      const csSongs = Array.isArray(cd?.result?.songs) ? cd.result.songs : [];
+      if (csSongs.length) {
+        return csSongs.map((it) => ({
+          id: it.id,
+          name: it.name || '未知歌曲',
+          artist: (Array.isArray(it.ar) ? it.ar : it.artists || []).map((a) => a.name ?? a).filter(Boolean).join(', ') || '未知艺术家',
+          album: it.al?.name || it.album?.name || '',
+          cover: https(it.al?.picUrl || it.album?.picUrl || ''),
+          source: 'NetEase',
+        }));
+      }
+    }
     const gd = await fetchGdSearch('163', q, limit, offset, signal).catch(() => null);
     if (gd?.length) return gd;
+    const th = await fetchTuneHubSearch('163', q, limit, signal).catch(() => null);
+    if (th?.length) return th;
+    const mt = await fetchMetingSearch('163', q, limit, signal).catch(() => null);
+    if (mt?.length) return mt;
+    return [];
   }
 
   const d = await getJson(env, '/163_search', { keyword: q, limit, offset }, signal);
@@ -3082,7 +3196,7 @@ export async function onRequest(context) {
         const specs = [
           { code: 'wy', source: '163', label: '网易云 [wy]', query: '晴天', defaultId: '36990266', meta: { name: '演员', artist: '薛之谦' } },
           { code: 'tx', source: 'qq', label: 'QQ音乐 [tx]', query: '医生', defaultId: 'qq:0039MnYb0qxYhV', meta: { name: '晴天', artist: '周杰伦' } },
-          { code: 'kg', source: 'kg', label: '酷狗音乐 [kg]', query: '晴天', defaultId: 'kg:64A02D156E84471E2C8E8279F0A921A3', meta: { name: '晴天', artist: '周杰伦' } },
+          { code: 'kg', source: 'kg', label: '酷狗音乐 [kg]', query: '晴天', defaultId: 'kg:B3A52A7A958BF0AED0EBFBA2E9A818B7', meta: { name: '晴天', artist: '周杰伦', duration: 269 } },
         ];
         const platforms = await Promise.all(
           specs.map(async (sp) => {
@@ -3103,7 +3217,7 @@ export async function onRequest(context) {
             // 2. Lyric (via=lx)
             let lyricRes = { ok: false };
             try {
-              const lrcOut = await lyric(env, origin, sp.defaultId, request.signal, { via: 'lx' });
+              const lrcOut = await lyric(env, origin, sp.defaultId, request.signal, { via: 'lx', hintMeta: sp.meta });
               lyricRes = { ok: Boolean(lrcOut?.lrc && lrcOut.lrc.trim().length > 0) };
             } catch (e) {
               lyricRes = { ok: false, error: e.message };

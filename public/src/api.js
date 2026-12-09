@@ -449,6 +449,7 @@ export async function lyrics(id, meta) {
     try {
       const body = await call('lyric', {
         id,
+        via: activeResolver() === 'lx' ? 'lx' : undefined,
         name: meta?.name || undefined,
         artist: meta?.artist || undefined,
         duration: meta?.duration ? String(Math.round(Number(meta.duration))) : undefined,

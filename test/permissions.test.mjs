@@ -1189,6 +1189,76 @@ await test("Security regressions: /api/image blocks SVG XSS & SSRF redirects, /a
   }
 });
 
+await test("v171 regressions: reject empty tc.qq.com root, reject outer/url->/404 HTML, resolve valid outer/url->mp3, and query c.y.qq.com without new_json=1", async () => {
+  __test.clearLxHealth();
+  const state = freshState();
+  const seenUrls = [];
+  globalThis.fetch = async (input) => {
+    const u = String(input?.url ?? input);
+    seenUrls.push(u);
+    if (u.includes("u.y.qq.com")) {
+      return new Response(JSON.stringify({ req_1: { code: 2001, data: { body: { song: { list: [] } } } } }), { status: 200 });
+    }
+    if (u.includes("c.y.qq.com/soso/fcgi-bin/client_search_cp")) {
+      if (u.includes("new_json=1")) {
+        return new Response(JSON.stringify({ code: 0, data: { song: { list: [] } } }), { status: 200 });
+      }
+      return new Response(
+        JSON.stringify({
+          code: 0,
+          data: {
+            song: {
+              list: [
+                {
+                  songmid: "0039MnYb0qxYhV",
+                  songname: "晴天",
+                  singer: [{ name: "周杰伦" }],
+                  albumname: "叶惠美",
+                  albummid: "000MkMni19ClKG",
+                  interval: 269,
+                },
+              ],
+            },
+          },
+        }),
+        { status: 200 }
+      );
+    }
+    if (u.includes("music.pentsuo.com/api") && u.includes("server=tencent")) {
+      return new Response(JSON.stringify({ url: "https://aqqmusic.tc.qq.com/" }), { status: 200 });
+    }
+    if (u.includes("music.pentsuo.com/api") && u.includes("id=186016")) {
+      return new Response(null, { status: 302, headers: { location: "https://music.163.com/song/media/outer/url?id=186016.mp3" } });
+    }
+    if (u.includes("music.163.com/song/media/outer/url?id=186016")) {
+      return new Response(null, { status: 302, headers: { location: "http://music.163.com/404" } });
+    }
+    if (u.includes("music.pentsuo.com/api") && u.includes("id=36990266")) {
+      return new Response(null, { status: 302, headers: { location: "https://music.163.com/song/media/outer/url?id=36990266.mp3" } });
+    }
+    if (u.includes("music.163.com/song/media/outer/url?id=36990266")) {
+      return new Response(null, { status: 302, headers: { location: "https://m7.music.126.net/resolved-36990266.mp3" } });
+    }
+    return new Response("not found", { status: 404 });
+  };
+  try {
+    const metingNode = __test.LX_POOL.find((b) => b.name === "meting-pentsuo");
+    await assert.rejects(() => __test.askLxBackend(metingNode, "tx", "0039MnYb0qxYhV", "320k", undefined));
+    await assert.rejects(() => __test.askLxBackend(metingNode, "wy", "186016", "320k", undefined));
+    const resolvedFree = await __test.askLxBackend(metingNode, "wy", "36990266", "320k", undefined);
+    assert.equal(resolvedFree, "https://m7.music.126.net/resolved-36990266.mp3");
+
+    const qqSearch = await call(state, "search?q=%E6%99%B4%E5%A4%A9&source=qq&via=lx", { token: "member-token" });
+    assert.equal(qqSearch.status, 200);
+    assert.equal(qqSearch.json.items[0].id, "qq:0039MnYb0qxYhV");
+    assert.equal(qqSearch.json.items[0].artist, "周杰伦");
+    assert.ok(!seenUrls.some((u) => u.includes("new_json=1")), "c.y.qq.com request must omit new_json=1");
+  } finally {
+    __test.clearLxHealth();
+    globalThis.fetch = realFetch;
+  }
+});
+
 /* --------------------------------- report --------------------------------- */
 
 let failed = 0;

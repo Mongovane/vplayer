@@ -82,7 +82,7 @@
       document.documentElement.classList.remove('is-booting');
     }, 360);
 
-    var VER = 'v170';
+    var VER = 'v171';
     var prev = localStorage.getItem('vane:build');
     if (prev !== VER) {
       localStorage.setItem('vane:build', VER);

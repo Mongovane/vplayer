@@ -1871,6 +1871,10 @@ export function init() {
 
   store.on(['quality', 'resolver'], () => {
     warmClear();
+    corsRetryFor.clear();
+    lowQualityRetryFor.clear();
+    fallbackTried.clear();
+    badSourceRetried.clear();
   });
   store.on(['tracks', 'mode', 'upNext', 'index'], () => {
     if (!IS_REAL_AUDIO || audioUnlocked || wantPlay || store.get().playing || keepAlive) {
@@ -2339,8 +2343,12 @@ export function init() {
           audio.crossOrigin = null;
           audio.src = failedSrc;
         }
-        await audio.play();
-        return;
+        try {
+          await audio.play();
+          return;
+        } catch {
+          /* fall through to 128k / fallback recovery */
+        }
       }
 
       // 2. Retry at standard (128k) quality without mutating the user's saved
@@ -2356,8 +2364,12 @@ export function init() {
               levelLabel: low.levelLabel || '128K · 降级',
               playbackError: '当前音质放不出来，已降到 128K',
             });
-            await audio.play();
-            return;
+            try {
+              await audio.play();
+              return;
+            } catch {
+              /* fall through to fallback pool */
+            }
           }
         } catch {
           /* fall through to fallback pool */

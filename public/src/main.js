@@ -2863,26 +2863,27 @@ const searchCache = new Map();
 const CACHE_LIMIT = 40;
 const CACHE_TTL = 5 * 60 * 1000;
 
-const cacheKey = (source, query) => `v2:${source}\u0000${query}`;
+const cacheKey = (source, query, resolver = store.get().resolver) =>
+  `v3:${resolver || 'auto'}:${source}\u0000${query}`;
 
-function readCache(source, query) {
-  const hit = searchCache.get(cacheKey(source, query));
+function readCache(source, query, resolver = store.get().resolver) {
+  const hit = searchCache.get(cacheKey(source, query, resolver));
   if (!hit) return null;
   // Entries expire rather than offering a "force refresh" control: staying
   // fresh matters less than not re-billing a metered API for a tab click, and
   // a bounded staleness window gets both without adding a button.
   if (Date.now() - hit.at > CACHE_TTL) {
-    searchCache.delete(cacheKey(source, query));
+    searchCache.delete(cacheKey(source, query, resolver));
     return null;
   }
   return hit.items;
 }
 
-function writeCache(source, query, items) {
+function writeCache(source, query, items, resolver = store.get().resolver) {
   if (searchCache.size >= CACHE_LIMIT) {
     searchCache.delete(searchCache.keys().next().value);
   }
-  searchCache.set(cacheKey(source, query), { items, at: Date.now() });
+  searchCache.set(cacheKey(source, query, resolver), { items, at: Date.now() });
 }
 
 const SOURCE_LABEL = { 163: '网易云', qq: 'QQ 音乐', kg: '酷狗' };
@@ -2976,10 +2977,11 @@ async function runSearch() {
   lastQuery = query;
   recordSearchHistory(query);
   const source = store.get().source;
+  const resolver = store.get().resolver;
   searchAbort?.abort();
   el.searchBtn.textContent = '搜';
 
-  const cached = readCache(source, query);
+  const cached = readCache(source, query, resolver);
   if (cached) {
     setSearchNote(null);
     store.set({ results: cached, searching: false });
@@ -3007,10 +3009,10 @@ async function runSearch() {
   el.searchBtn.textContent = '…';
 
   try {
-    const items = await api.search(query, source, searchAbort.signal);
+    const items = await api.search(query, source, searchAbort.signal, resolver);
     // An empty result isn't cached: upstreams here go through transient
     // outages, and a 5 minute sticky "no results" would outlast most of them.
-    if (items.length) writeCache(source, query, items);
+    if (items.length) writeCache(source, query, items, resolver);
     store.set({ results: items, searching: false });
     searchList.render(true);
     paintSearchTools();
@@ -3903,6 +3905,7 @@ async function openPostcard(customLineIndex = null, themeOverride = null) {
     tags: [bftLabel.toUpperCase(), (t?.source || '163').toUpperCase(), 'HI-RES', 'VANE'],
     footerTag: 'DRAG TO SWING · TAP TO FLIP · VANE LYRIC PASS',
     serialLine: `VANE AUDIO PASS · ${String(t?.id || preset.serial).toUpperCase().slice(0, 14)}`,
+    shortDate: dateStr,
     dateLine: `VPLAYER · VANE  |  ${dateStr}`,
   };
 
@@ -4242,14 +4245,14 @@ function paintTornLyricTicketCanvas(meta = lastPostcardMeta) {
   ctx.beginPath(); ctx.moveTo(7.5, 7.5); ctx.lineTo(18.5, 18.5); ctx.moveTo(18.5, 3.5); ctx.lineTo(7.5, 14.5); ctx.stroke();
   ctx.restore();
   ctx.fillStyle = brand;
-  ctx.font = '800 20px ui-monospace, SFMono-Regular, monospace';
+  ctx.font = '800 18px ui-monospace, SFMono-Regular, monospace';
   ctx.textAlign = 'left';
-  ctx.fillText('VANE AUDIO // TORN LYRIC TICKET', tx + 66, ty + 62);
+  ctx.fillText('VANE AUDIO // LYRIC TICKET', tx + 66, ty + 61);
 
   ctx.textAlign = 'right';
   ctx.fillStyle = '#71717a';
-  ctx.font = '700 18px ui-monospace, SFMono-Regular, monospace';
-  ctx.fillText(meta.dateLine || new Date().toISOString().slice(0, 10), tx + tw - 38, ty + 62);
+  ctx.font = '700 17px ui-monospace, SFMono-Regular, monospace';
+  ctx.fillText(meta.shortDate || new Date().toISOString().slice(0, 10), tx + tw - 38, ty + 61);
 
   // Song Title & Artist
   ctx.textAlign = 'left';
@@ -4321,12 +4324,25 @@ function paintTornLyricTicketCanvas(meta = lastPostcardMeta) {
     bx += wPx + 3.5;
   });
 
+  const textX = bx + 18;
+  const maxTextW = tx + tw - 36 - textX;
+  const fitCanvasText = (str, width) => {
+    const val = String(str || '');
+    if (ctx.measureText(val).width <= width) return val;
+    let out = val;
+    while (out.length > 1 && ctx.measureText(`${out}…`).width > width) {
+      out = out.slice(0, -1);
+    }
+    return `${out}…`;
+  };
+
+  ctx.textAlign = 'left';
   ctx.fillStyle = '#18181b';
-  ctx.font = '700 20px ui-monospace, SFMono-Regular, monospace';
-  ctx.fillText(meta.serialLine || 'VANE AUDIO PASS // ADMIT ONE', bx + 22, by + 26);
+  ctx.font = '700 19px ui-monospace, SFMono-Regular, monospace';
+  ctx.fillText(fitCanvasText(meta.serialLine || 'VANE AUDIO PASS // ADMIT ONE', maxTextW), textX, by + 25);
   ctx.fillStyle = brand;
-  ctx.font = '700 17px ui-monospace, SFMono-Regular, monospace';
-  ctx.fillText(`${meta.statusLine || 'HI-RES'} · ${meta.bearingText || 'BRG 000°'}`, bx + 22, by + 52);
+  ctx.font = '700 16px ui-monospace, SFMono-Regular, monospace';
+  ctx.fillText(fitCanvasText(`${meta.statusLine || 'HI-RES'} · ${meta.bearingText || 'BRG 000°'}`, maxTextW), textX, by + 51);
 }
 
 function populateTicketDom(meta = lastPostcardMeta, coverUrl = lastPostcardCover, autoTear = false) {
@@ -4462,6 +4478,9 @@ function buildCrewPassMeta(themeId = postcardCrewChar) {
   const favCount = (s.favorites || []).length;
   const offlineCount = (s.offlineTracks || []).length;
   const queueCount = (s.tracks || []).length;
+  const themeRole = preset.role || `${preset.name || 'AUDIO'} EDITION`;
+  const themeDept = preset.dept || 'VANE STUDIO';
+  const themeQuote = preset.quoteZh || '风向标指向的地方，就是下一段航程的起点。';
   return {
     kind: 'identity',
     role: detectedRole,
@@ -4475,19 +4494,19 @@ function buildCrewPassMeta(themeId = postcardCrewChar) {
     accentColor: preset.accentColor,
     paperColor: preset.paperColor,
     progress: 1,
-    tagPill: detectedRole === 'owner' ? '+ STATION OWNER' : preset.tagPill,
+    tagPill: detectedRole === 'owner' ? '+ STATION OWNER' : (preset.tagPill || '+ VANE PASS'),
     badge: detectedRole === 'owner' ? 'OWNER' : 'CREW',
     title: displayName,
-    artist: `${roleLabel} · ${preset.role}`,
-    sloganEn: preset.sloganEn,
-    sloganZh: preset.sloganZh,
-    lyric: preset.quoteZh,
+    artist: `${roleLabel} · ${themeRole}`,
+    sloganEn: preset.sloganEn || 'ANGLE CARRIES TIME',
+    sloganZh: preset.sloganZh || '风向所指 · 声浪同行',
+    lyric: themeQuote,
     tlyric: `红心收藏 ${favCount} 首 · 本机离线 ${offlineCount} 首 · 队列 ${queueCount} 首`,
     lyricsLines: [
-      preset.quoteZh,
+      themeQuote,
       `身份权限：${roleLabel}`,
       `收藏曲库：${favCount} 首 · 本机离线：${offlineCount} 首`,
-      `专属编号：${preset.serial} · ${preset.dept}`,
+      `专属编号：${preset.serial} · ${themeDept}`,
     ],
     tags: [
       detectedRole === 'owner' ? 'OWNER' : 'CREW',
@@ -4497,6 +4516,7 @@ function buildCrewPassMeta(themeId = postcardCrewChar) {
     ],
     footerTag: 'DRAG TO SWING · TAP TO FLIP · VANE IDENTITY PASS',
     serialLine: `VANE IDENTITY PASS · ${preset.serial}`,
+    shortDate: new Date().toISOString().slice(0, 10),
   };
 }
 
@@ -5142,13 +5162,23 @@ function bindEvents() {
   el.sourcePick.addEventListener('click', (e) => {
     const btn = e.target.closest('button[data-source]');
     if (!btn) return;
-    store.set({ source: btn.dataset.source });
+    const src = btn.dataset.source;
+    store.set({ source: src });
     el.sourcePick.querySelectorAll('button').forEach((b) =>
       b.setAttribute('aria-pressed', String(b === btn))
     );
-    // Not a forced search: if this source already answered this query, the
-    // cached list renders instantly and no request is made.
-    if (el.searchInput.value.trim()) runSearch();
+    // Not a forced search: if this source+resolver already answered this query,
+    // readCache hits immediately; otherwise clear old platform rows while loading.
+    if (el.searchInput.value.trim()) {
+      const q = el.searchInput.value.trim();
+      if (!readCache(src, q, store.get().resolver)) {
+        store.set({ results: [] });
+        searchList.render(true);
+        paintSearchTools();
+        setSearchNote(`正在切换 ${SOURCE_LABEL[src] || src} 搜索…`, q);
+      }
+      runSearch();
+    }
   });
 
   el.lyricTicker.addEventListener('click', () => openLyrics());
@@ -6882,19 +6912,33 @@ function bindEvents() {
   // Settings resolver pick — mirrors the readout chip, both write store.resolver.
   el.lxTestBtn.addEventListener('click', async () => {
     el.lxTestBtn.disabled = true;
-    el.lxTestResult.textContent = '正在深度验证 12 节点与三平台（搜索 / 歌词 / 播放 / PWA离线与入库）…';
+    el.lxTestResult.textContent = '正在深度验证 14 节点与三平台（搜索 / 歌词 / 播放与入库）…';
     try {
       const r = await api.lxTest('', 'exhigh');
       const lines = r.results.map((x) => {
         const tag = x.platforms ? ` [${x.platforms}]` : '';
-        return x.ok ? `✓ ${x.name}${tag} · ${x.ms}ms` : `✗ ${x.name}${tag} · ${x.error}`;
+        const cleanErr = String(x.error || '')
+          .replace(/<[^>]+>/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 96);
+        return x.ok ? `✓ ${x.name}${tag} · ${x.ms}ms` : `✗ ${x.name}${tag} · ${cleanErr || '不可用'}`;
       });
       const alive = r.results.filter((x) => x.ok).length;
       const deepLines = [];
-      if (Array.isArray(r.deep)) {
+      const platforms = Array.isArray(r.deep?.platforms) ? r.deep.platforms : Array.isArray(r.deep) ? r.deep : [];
+      if (platforms.length) {
         deepLines.push('\n—— 全链路功能验证（搜索 / 歌词 / 播放与上传）——');
-        for (const d of r.deep) {
-          deepLines.push(d.ok ? `✓ ${d.label}：${d.detail}` : `✗ ${d.label}：${d.error}`);
+        for (const d of platforms) {
+          if (typeof d.ok === 'boolean') {
+            deepLines.push(d.ok ? `✓ ${d.label}：${d.detail}` : `✗ ${d.label}：${d.error}`);
+            continue;
+          }
+          const sOk = d.search?.ok ? `搜索✓(${d.search.count})` : '搜索✗';
+          const lOk = d.lyric?.ok ? '歌词✓' : '歌词✗';
+          const pOk = d.play?.ok ? `播放✓(${d.play.backend || 'lx'})` : `播放✗`;
+          const allOk = Boolean(d.search?.ok && d.lyric?.ok && d.play?.ok);
+          deepLines.push(`${allOk ? '✓' : '△'} ${d.label} [${d.ms}ms]：${sOk} · ${lOk} · ${pOk}`);
         }
         deepLines.push('提示：播放时表盘下方徽章显示「320K · 节点名」即代表正走该备用源播放与缓存。');
       }
@@ -6909,7 +6953,7 @@ function bindEvents() {
     const btn = e.target.closest('button[data-resolver]');
     if (!btn) return;
     const next = btn.dataset.resolver;
-    store.set({ resolver: next });
+    store.set({ resolver: next, playbackError: '' });
     toast(next === 'lx' ? '已切到备用源（搜索/播放/下载/入库全走备用源）' : '主源优先，失败时自动回退备用源');
   });
 
@@ -7340,7 +7384,7 @@ async function boot() {
     raisePanel(true);
   }
 
-  const APP_BUILD_VER_EARLY = 'V170';
+  const APP_BUILD_VER_EARLY = 'V171';
   const verBadgeEarly = document.querySelector('#settingsScrim .vr');
   if (verBadgeEarly) {
     verBadgeEarly.textContent = `VANE · ${APP_BUILD_VER_EARLY}`;
@@ -7464,7 +7508,7 @@ async function boot() {
   // Look for library additions at launch and whenever the app comes back into
   // view. This calls /api/library, which is free — it reads D1, not the metered
   // upstream — so it can be done casually.
-  const APP_BUILD_VER = 'V170';
+  const APP_BUILD_VER = 'V171';
   const verBadge = document.querySelector('#settingsScrim .vr');
   if (verBadge) {
     verBadge.textContent = `VANE · ${APP_BUILD_VER}`;
@@ -7506,7 +7550,7 @@ async function boot() {
       }
       location.reload();
     });
-    navigator.serviceWorker.register('/sw.js?v=v170', { updateViaCache: 'none' }).then((reg) => {
+    navigator.serviceWorker.register('/sw.js?v=v171', { updateViaCache: 'none' }).then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
   }
