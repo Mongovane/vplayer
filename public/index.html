@@ -18,7 +18,7 @@
 <link rel="icon" href="/img/vane.svg" type="image/svg+xml">
 <link rel="icon" href="/img/vane-192.png" sizes="192x192" type="image/png">
 <link rel="apple-touch-icon" href="/img/vane-180.png">
-<link rel="stylesheet" href="/styles/vane.css?v=v171">
+<link rel="stylesheet" href="/styles/vane.css?v=v172">
 <link rel="preconnect" href="https://p1.music.126.net" crossorigin>
 </head>
 <body>
@@ -64,11 +64,11 @@
         <span class="gate__pill">+ CREW PASS · 成员通行</span>
       </div>
       <div class="gate__brand"><span>通行铭牌核验</span></div>
-      <p class="gate__hint">这是一个私有音乐站点，请凭成员邀请码佩牌入场。</p>
+      <p class="gate__hint">这是一个私有音乐站点，请凭邀请码与昵称佩牌入场；更换浏览器或添加到主屏幕后，填写原邀请码与原昵称即可恢复收藏。</p>
       <div class="gate__ticket-box">
         <div class="gate__field">
-          <input id="gateCode" placeholder="邀请码 (XXXX-XXXX)" autocomplete="off">
-          <input id="gateName" placeholder="昵称">
+          <input id="gateCode" placeholder="邀请码 (XXXX-XXXX)" autocomplete="off" autocapitalize="characters" spellcheck="false" style="text-transform:uppercase">
+          <input id="gateName" placeholder="昵称" autocomplete="nickname">
         </div>
         <button class="btn btn--brass gate__btn" id="gateJoinBtn">核验并佩牌入场</button>
         <p class="gate__status" id="gateStatus"></p>
@@ -651,7 +651,7 @@
   <div class="sheet sheet--fullscreen">
     <div class="sheet__head oh">
       <h2 id="settingsTitle">设置</h2>
-      <span class="gauge vr" style="margin-left:auto">VANE · V167</span>
+      <span class="gauge vr" style="margin-left:auto">VANE · V172</span>
       <button class="iconbtn ib" id="settingsClose" aria-label="Close settings">
         <svg viewBox="0 0 24 24"><use href="#i-close"/></svg>
       </button>
@@ -789,8 +789,8 @@
 
             <div id="memberJoin">
               <div class="jr jr--inline">
-                <input id="inviteCodeInput" placeholder="邀请码 XXXX-XXXX" autocomplete="off" style="text-transform:uppercase">
-                <input id="memberNameInput" placeholder="昵称" autocomplete="off">
+                <input id="inviteCodeInput" placeholder="邀请码 XXXX-XXXX" autocomplete="off" autocapitalize="characters" spellcheck="false" style="text-transform:uppercase">
+                <input id="memberNameInput" placeholder="昵称" autocomplete="nickname">
                 <button class="cp go jr__btn" id="joinBtn">加入</button>
               </div>
               <p class="sd opt__note num" id="joinStatus"></p>
@@ -959,9 +959,16 @@
                     <div class="owner-card__head">
                       <div class="si__meta">
                         <span class="owner-card__title">邀请码管理 <span class="opt__badge num" id="inviteCount"></span></span>
-                        <span class="si__sub">生成单次邀请码并自动复制</span>
+                        <span class="si__sub">单次码同昵称可跨端重登 · 生成后自动复制链接</span>
                       </div>
-                      <button class="cp go cp--sm" id="createInviteBtn">+ 生成邀请码</button>
+                      <div class="owner-card__tools">
+                        <select id="inviteUsesSelect" class="owner-uses-select" aria-label="邀请码可用人数">
+                          <option value="1" selected>1人</option>
+                          <option value="5">5人</option>
+                          <option value="0">不限</option>
+                        </select>
+                        <button class="cp go cp--sm" id="createInviteBtn">+ 生成</button>
+                      </div>
                     </div>
                     <div class="sfiles" id="inviteList"></div>
                   </div>
@@ -1148,7 +1155,7 @@
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="hint" id="iosInstallHint">在 Safari 点底部的「分享」，选「添加到主屏幕」，之后从桌面图标打开即可全屏使用。<button type="button" id="iosInstallHintClose">知道了</button></div>
 
-<script src="/src/boot-ios.js?v=v171"></script>
-<script type="module" src="/src/main.js?v=v171"></script>
+<script src="/src/boot-ios.js?v=v172"></script>
+<script type="module" src="/src/main.js?v=v172"></script>
 </body>
 </html>

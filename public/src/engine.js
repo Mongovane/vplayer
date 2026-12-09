@@ -94,6 +94,29 @@ let wantPlay = false;
 let audioUnlocked = false;
 /** Re-entrancy guard so overlapping media error events cannot race each other. */
 let errorHandling = false;
+/** True only during hands-free auto-advance / auto-skip chains, never explicit user track picks. */
+let autoSkipAllowed = false;
+/** Watchdog detecting hung initial stream loads stuck at 0:00 with playing=true. */
+let startWatchdog = 0;
+
+function clearStartWatchdog() {
+  clearTimeout(startWatchdog);
+  startWatchdog = 0;
+}
+
+function armStartWatchdog(index, track, expectedToken) {
+  clearStartWatchdog();
+  if (!IS_REAL_AUDIO || !track) return;
+  startWatchdog = setTimeout(() => {
+    startWatchdog = 0;
+    if (expectedToken !== token || !wantPlay || keepAlive || errorHandling) return;
+    if (silentBlobUrl && audio.src === silentBlobUrl) return;
+    if (!audio.paused && audio.readyState < 2 && audio.currentTime < 0.2) {
+      console.warn('[engine] initial load stalled at 0:00, recovering', track?.name || track?.id);
+      recoverBadSource(index, track, expectedToken);
+    }
+  }, 7000);
+}
 
 export function element() {
   return audio;
@@ -174,25 +197,56 @@ async function tintFromCover(url) {
  * Wired lazily on first play: constructing an AudioContext before a gesture
  * leaves it suspended on iOS, and an unused context still costs battery.
  */
-function ensureAnalyser() {
-  if (!WANT_ANALYSER || analyser || !window.AudioContext) return;
+/**
+ * Prepare or resume the desktop AudioContext inside a synchronous user gesture,
+ * without hijacking <audio> output while the context is still suspended.
+ */
+function unlockAnalyserContext() {
+  if (!WANT_ANALYSER || !window.AudioContext) return;
   try {
-    audioCtx = new AudioContext();
-    analyser = audioCtx.createAnalyser();
-    analyser.fftSize = 128;
-    analyser.smoothingTimeConstant = 0.82;
+    if (!audioCtx) {
+      audioCtx = new AudioContext();
+      analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 128;
+      analyser.smoothingTimeConstant = 0.82;
+      analyser.connect(audioCtx.destination);
+      freq = new Uint8Array(analyser.frequencyBinCount);
+      audioCtx.addEventListener('statechange', () => {
+        if (audioCtx.state === 'suspended' && store.get().playing) {
+          audioCtx.resume().catch(() => {});
+        }
+        if (audioCtx.state === 'running' && store.get().playing) {
+          maybeAttachAnalyser();
+        }
+      });
+    }
+    if (audioCtx.state === 'suspended') {
+      audioCtx.resume().catch(() => {});
+    }
+  } catch (err) {
+    console.warn('[engine] analyser unlock failed', err);
+    analyser = null;
+  }
+}
+
+/**
+ * Only route <audio> into WebAudio once the AudioContext is actually running
+ * and the element allows CORS, so a suspended context can never silence playback.
+ */
+function maybeAttachAnalyser() {
+  if (!WANT_ANALYSER || analyserSource || !window.AudioContext) return;
+  if (!audioCtx) unlockAnalyserContext();
+  if (!audioCtx || !analyser || audioCtx.state !== 'running') return;
+  if (
+    audio.crossOrigin !== 'anonymous' &&
+    !String(currentUrl).startsWith('blob:') &&
+    !String(currentUrl).startsWith('/')
+  ) {
+    return;
+  }
+  try {
     analyserSource = audioCtx.createMediaElementSource(audio);
     analyserSource.connect(analyser);
-    analyser.connect(audioCtx.destination);
-    freq = new Uint8Array(analyser.frequencyBinCount);
-
-    // The browser may suspend the context on its own — device sleep, an audio
-    // focus change. Without this the element goes on "playing" in silence.
-    audioCtx.addEventListener('statechange', () => {
-      if (audioCtx.state === 'suspended' && store.get().playing) {
-        audioCtx.resume().catch(() => {});
-      }
-    });
   } catch (err) {
     console.warn('[engine] analyser unavailable', err);
     analyser = null;
@@ -201,10 +255,10 @@ function ensureAnalyser() {
 
 /**
  * Normalised spectrum for the wind barbs, or null when unavailable — which is
- * always the case on iOS, where background playback wins over the visual.
+ * always the case on iOS or before AudioContext is running safely.
  */
 export function spectrum() {
-  if (!analyser) return null;
+  if (!analyser || !analyserSource || audioCtx?.state !== 'running') return null;
   analyser.getByteFrequencyData(freq);
   return freq;
 }
@@ -776,14 +830,17 @@ export async function playIndex(index, { autoplay = true, fromSkip = false, from
   const current = () => mine === token;
 
   wantPlay = Boolean(autoplay);
+  autoSkipAllowed = Boolean(autoplay && (fromSkip || fromAutoAdvance));
   errorHandling = false;
   if (autoplay && !fromSkip) {
     brokenRun = 0;
   }
 
   clearStall();
+  clearStartWatchdog();
   cancelWarm();
   stallRecoveries = 0;
+  if (autoplay) unlockAnalyserContext();
 
   pausedAt = 0;
   if (!fromAutoAdvance) {
@@ -892,7 +949,15 @@ export async function playIndex(index, { autoplay = true, fromSkip = false, from
   if (!resolved) {
     resolved = await resolveTrack(track, s, controller.signal).catch((err) => {
       if (err.name === 'AbortError' || !current()) return null;
-      store.set({ loading: false, ...(autoplay ? { playbackError: err.message || '解析失败' } : { playbackError: '' }) });
+      wantPlay = false;
+      if (silentBlobUrl && audio.src === silentBlobUrl) {
+        try { audio.pause(); } catch {}
+      }
+      store.set({
+        playing: false,
+        loading: false,
+        ...(autoplay ? { playbackError: err.message || '解析失败' } : { playbackError: '' }),
+      });
       throw err;
     });
     if (!resolved || !current()) return;
@@ -958,26 +1023,29 @@ export async function playIndex(index, { autoplay = true, fromSkip = false, from
     }
   }
 
+  if (autoplay && current()) {
+    armStartWatchdog(index, track, mine);
+  }
+
   offline.releaseAllExcept([track.id, resolved?.offlineId, ...warmIds()].filter(Boolean));
   publishSession(merged, { playing: autoplay });
 
   if (autoplay) {
     try {
-      ensureAnalyser();
+      maybeAttachAnalyser();
       if (audioCtx?.state === 'suspended') audioCtx.resume().catch(() => {});
       if (startPromise) await startPromise;
     } catch (err) {
       if (current() && wantPlay) {
         if (
           IS_REAL_AUDIO &&
-          (err?.name === 'NotAllowedError' || err?.name === 'AbortError') &&
+          err?.name === 'NotAllowedError' &&
           !audio.error &&
           document.visibilityState !== 'hidden'
         ) {
-          if (err?.name === 'NotAllowedError') {
-            wantPlay = false;
-            store.set({ playing: false, loading: false, playbackError: '' });
-          }
+          clearStartWatchdog();
+          wantPlay = false;
+          store.set({ playing: false, loading: false, playbackError: '' });
         } else {
           if (err.name !== 'AbortError') console.warn('[engine] start refused', err);
           setTimeout(() => {
@@ -990,6 +1058,7 @@ export async function playIndex(index, { autoplay = true, fromSkip = false, from
                 !audio.error &&
                 document.visibilityState !== 'hidden'
               ) {
+                clearStartWatchdog();
                 wantPlay = false;
                 store.set({ playing: false, loading: false, playbackError: '' });
                 return;
@@ -1143,7 +1212,12 @@ async function recoverBadSource(index, track, expectedToken = token) {
   if (expectedToken !== token || !wantPlay || errorHandling) return;
   const key = String(track.id);
   if (badSourceRetried.has(key)) {
+    clearStartWatchdog();
+    wantPlay = false;
+    try { audio.pause(); } catch {}
     store.set({
+      playing: false,
+      loading: false,
       playbackError:
         document.visibilityState === 'hidden'
           ? '后台切歌被系统拦截，回到应用点播放继续'
@@ -1190,6 +1264,9 @@ async function recoverBadSource(index, track, expectedToken = token) {
         return;
       }
       if (await recoverViaFallback(expectedToken)) return;
+      clearStartWatchdog();
+      wantPlay = false;
+      try { audio.pause(); } catch {}
       store.set({ playing: false, loading: false, playbackError: '这首歌的音源打不开，换个音质或音源再试' });
     }
   }
@@ -1211,7 +1288,7 @@ export async function toggle() {
   if (audio.paused) {
     wantPlay = true;
     brokenRun = 0;
-    if (audioCtx?.state === 'suspended') audioCtx.resume().catch(() => {});
+    unlockAnalyserContext();
 
     const mark = pausedAt;
 
@@ -1232,8 +1309,20 @@ export async function toggle() {
     audioUnlocked = true;
     audio.preload = 'auto';
     store.set({ playbackError: '' });
-    await audio.play().catch(() => {});
+    armStartWatchdog(s.index, s.track || s.tracks[s.index], token);
+    try {
+      await audio.play();
+    } catch (err) {
+      if (IS_REAL_AUDIO && err?.name === 'NotAllowedError') {
+        clearStartWatchdog();
+        wantPlay = false;
+        store.set({ playing: false, loading: false, playbackError: '' });
+      } else {
+        recoverBadSource(s.index, s.track || s.tracks[s.index], token);
+      }
+    }
   } else {
+    clearStartWatchdog();
     wantPlay = false;
     audio.pause();
     if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
@@ -1598,6 +1687,7 @@ async function recoverViaFallback(expectedToken = token) {
 let lastSkipAt = 0;
 function skipBroken() {
   if (!wantPlay) return;
+  clearStartWatchdog();
   const nowMs = performance.now();
   if (nowMs - lastSkipAt < 900 && brokenRun >= 2) {
     brokenRun = 99;
@@ -1622,6 +1712,7 @@ function skipBroken() {
     playIndex(i, { autoplay: true, fromSkip: true }).catch(() => skipBroken());
   } else {
     wantPlay = false;
+    try { audio.pause(); } catch {}
     store.set({ playing: false, loading: false });
   }
 }
@@ -1906,6 +1997,11 @@ export function init() {
       publishPosition(keepAliveMark);
       return;
     }
+    if (silentBlobUrl && audio.src === silentBlobUrl) {
+      // Synchronous iOS audio-unlock carrier only — wait for the real resolved URL
+      // before flipping the transport button to [||].
+      return;
+    }
     lastProgressAt = performance.now();
     pausedWhileHidden = false;
     restorePlayControls();
@@ -1916,6 +2012,7 @@ export function init() {
   });
 
   audio.addEventListener('pause', () => {
+    clearStartWatchdog();
     if (Date.now() - keepAliveExitedAt < 2500 && wantPlay) {
       if (audio.paused) {
         const p = audio.play();
@@ -1977,6 +2074,7 @@ export function init() {
   });
 
   audio.addEventListener('playing', () => {
+    clearStartWatchdog();
     if (keepAlive) {
       // WebKit sets NowPlaying to Playing when silentBlobUrl starts decoding;
       // immediately re-assert paused state and frozen keepAliveMark position.
@@ -1984,6 +2082,7 @@ export function init() {
       publishPosition(keepAliveMark);
       return;
     }
+    maybeAttachAnalyser();
     let resumedAt = null;
     if (pausedAt > 0.2 && audio.currentTime < 0.5) {
       const at = pausedAt;
@@ -2169,6 +2268,7 @@ export function init() {
   const truncatedStreamRetries = new Map();
   const midSongErrorRetried = new Set();
   audio.addEventListener('ended', () => {
+    clearStartWatchdog();
     if (keepAlive || (silentBlobUrl && audio.src === silentBlobUrl)) {
       if (keepAlive) {
         audio.currentTime = keepAliveMark > 0.2 ? keepAliveMark : 0;
@@ -2384,12 +2484,24 @@ export function init() {
       if (!stillActive()) return;
 
       const name = store.get().track?.name || '这首歌';
+      clearStartWatchdog();
       if (isMidSong || (document.visibilityState === 'hidden' && midSongPos > 0.5)) {
+        wantPlay = false;
         store.set({
           loading: false,
           playing: false,
           elapsed: midSongPos,
           playbackError: `${name} 网络中断，点播放从断点继续`,
+        });
+        return;
+      }
+      if (!autoSkipAllowed) {
+        wantPlay = false;
+        try { audio.pause(); } catch {}
+        store.set({
+          playing: false,
+          loading: false,
+          playbackError: `${name} 放不出来，请换个音质或音源再试`,
         });
         return;
       }

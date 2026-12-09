@@ -102,20 +102,62 @@ export async function createInvite(env, { label = '', maxUses = 1, expiresInDays
   if (!membersReady(env)) throw new Error('未配置数据库');
   const code = randCode();
   const t = now();
+  const cleanMaxUses = maxUses === 0 ? 0 : Math.max(1, Math.min(1000, Math.floor(Number(maxUses)) || 1));
+  const cleanLabel = String(label || '').trim().slice(0, 64);
   const expiresAt = expiresInDays > 0 ? t + expiresInDays * 86400000 : null;
   await env.DB.prepare(
     'INSERT INTO invites (code, label, max_uses, used, created_at, expires_at) VALUES (?, ?, ?, 0, ?, ?)'
-  ).bind(code, label, maxUses, t, expiresAt).run();
-  return { code, label, maxUses, expiresAt };
+  ).bind(code, cleanLabel, cleanMaxUses, t, expiresAt).run();
+  return { code, label: cleanLabel, maxUses: cleanMaxUses, expiresAt };
 }
 
-/** Redeem an invite → creates a member and returns their token. */
+/** Redeem an invite → creates a member (or recovers an existing member for the same invite+name). */
 export async function redeemInvite(env, code, name) {
   if (!membersReady(env)) throw new Error('未配置数据库');
-  const invite = await env.DB.prepare('SELECT * FROM invites WHERE code = ?').bind(String(code).trim().toUpperCase()).first();
+  const normCode = String(code || '').trim().toUpperCase();
+  if (!normCode) throw new Error('请输入邀请码');
+  const rawName = String(name ?? '').trim();
+  const cleanName = rawName.slice(0, 64) || 'Member';
+
+  const invite = await env.DB.prepare('SELECT * FROM invites WHERE code = ?').bind(normCode).first();
   if (!invite) throw new Error('邀请码无效');
   if (invite.expires_at && now() > invite.expires_at) throw new Error('邀请码已过期');
-  if (invite.max_uses !== 0 && invite.used >= invite.max_uses) throw new Error('邀请码已被用完');
+
+  // Re-entry / multi-device recovery: if the visitor already joined with this exact
+  // invite code and enters the same nickname (e.g. Safari -> iOS PWA or revisit),
+  // restore their existing member token & favourites without burning another slot.
+  let boundMembers = [];
+  if (rawName) {
+    const existingRes = await env.DB.prepare(
+      'SELECT * FROM members WHERE invite_code = ? AND is_owner = 0 ORDER BY created_at ASC'
+    ).bind(invite.code).all().catch(() => ({ results: [] }));
+    boundMembers = Array.isArray(existingRes?.results) ? existingRes.results : [];
+    const matched = boundMembers.find(
+      (m) => String(m?.name || '').trim().toLowerCase() === cleanName.toLowerCase()
+    );
+    if (matched) {
+      await env.DB.prepare('UPDATE members SET last_seen = ? WHERE id = ?')
+        .bind(now(), matched.id)
+        .run()
+        .catch(() => {});
+      return { id: matched.id, token: matched.token, name: matched.name, isOwner: false, recovered: true };
+    }
+  }
+
+  if (invite.max_uses !== 0 && invite.used >= invite.max_uses) {
+    if (invite.max_uses === 1) {
+      const anyBound = boundMembers.length
+        ? boundMembers[0]
+        : await env.DB.prepare('SELECT id FROM members WHERE invite_code = ? AND is_owner = 0 LIMIT 1')
+            .bind(invite.code)
+            .first()
+            .catch(() => null);
+      if (anyBound) {
+        throw new Error('该邀请码已绑定成员；重新进入请填写加入时的原昵称，或向站长获取新邀请码');
+      }
+    }
+    throw new Error('邀请码已被用完');
+  }
 
   const upd = await env.DB.prepare(
     'UPDATE invites SET used = used + 1 WHERE code = ? AND (max_uses = 0 OR used < max_uses)'
@@ -124,7 +166,6 @@ export async function redeemInvite(env, code, name) {
     throw new Error('邀请码已被用完');
   }
 
-  const cleanName = String(name || 'Member').trim().slice(0, 64) || 'Member';
   const id = randToken(8);
   const token = randToken(24);
   const t = now();
@@ -447,7 +488,7 @@ export async function membersRoute(context, rest, json, fail) {
       const body = await request.json().catch(() => ({}));
       const invite = await createInvite(env, {
         label: body.label,
-        maxUses: body.maxUses === 0 || body.maxUses === '0' ? 0 : (Number(body.maxUses) || 1),
+        maxUses: body.maxUses === 0 || body.maxUses === '0' ? 0 : Math.max(1, Math.min(1000, Math.floor(Number(body.maxUses)) || 1)),
         expiresInDays: Number(body.expiresInDays) || 0,
       });
       return json({ ok: true, invite });

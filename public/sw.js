@@ -1,4 +1,4 @@
-// build: lanyard-mingpai-v171
+// build: lanyard-mingpai-v172
 /**
  * sw.js
  *
@@ -16,7 +16,7 @@
  *     because Range requests and a Cache Storage entry do not mix
  */
 
-const CACHE = 'vplayer-runtime-v171';
+const CACHE = 'vplayer-runtime-v172';
 const COVER_CACHE = 'vplayer-covers-v3';
 const MAX_COVER_ENTRIES = 240;
 const SHELL = [
@@ -88,8 +88,11 @@ self.addEventListener('activate', (event) => {
 async function handleNavigation(event) {
   try {
     const fresh = await fetch(event.request, { cache: 'no-store' });
-    const cache = await caches.open(CACHE);
-    cache.put('/index.html', fresh.clone());
+    const ct = (fresh.headers.get('content-type') || '').toLowerCase();
+    if (fresh.ok && ct.includes('text/html')) {
+      const cache = await caches.open(CACHE);
+      cache.put('/index.html', fresh.clone());
+    }
     return fresh;
   } catch {
     const cache = await caches.open(CACHE);

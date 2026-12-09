@@ -79,7 +79,9 @@ export function forceOf(level) {
 
 export function labelOf(level) {
   const q = BY_LEVEL.get(level);
-  return q ? `bft ${q.bft ?? '—'} · ${q.name}` : level || '未知';
+  if (q) return `bft ${q.bft ?? '—'} · ${q.name}`;
+  const s = String(level || '').trim();
+  return s ? s.toUpperCase() : '未知';
 }
 
 /**
@@ -109,9 +111,10 @@ async function call(path, params = {}, { signal } = {}) {
   for (const [k, v] of Object.entries(params)) {
     if (v !== undefined && v !== null && v !== '') url.searchParams.set(k, String(v));
   }
+  const sentAuth = Boolean(memberToken());
   const res = await fetch(url, { signal, headers: { accept: 'application/json', ...authHeaders() } });
 
-  if (res.status === 401 && onUnauthorized) onUnauthorized();
+  if (res.status === 401 && onUnauthorized) onUnauthorized(sentAuth);
 
   // A 200 carrying HTML means the request never reached the Function and Pages
   // served the SPA shell instead — usually a _routes.json mistake. Say so here
@@ -291,7 +294,7 @@ export function search(query, source, signal, resolver) {
 
 export function song(id, level, signal, resolver, rotate, meta) {
   const via = activeResolver(resolver) === 'lx' ? 'lx' : undefined;
-  return call(
+  return callWithRetry(
     'song',
     {
       id,
@@ -303,7 +306,7 @@ export function song(id, level, signal, resolver, rotate, meta) {
       artist: meta?.artist || undefined,
       duration: meta?.duration ? String(Math.round(Number(meta.duration))) : undefined,
     },
-    { signal }
+    { signal, tries: 1, timeout: 22000 }
   ).then((b) => {
     const s = b.song;
     // A url that points back at our own /api/ has to carry the token in the

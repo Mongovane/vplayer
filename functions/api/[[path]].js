@@ -178,27 +178,27 @@ const NETEASE_LEVELS = new Set(Object.keys(LEVEL_TO_SIZE));
  */
 const LX_POOL = [
   // 1-3. GD Studio multi-source nodes (wy, tx, kw, mg)
-  { name: 'gd-api', base: 'https://music-api.gdstudio.xyz/api.php', key: '', style: 'gd', signHost: 'music.gdstudio.xyz', platforms: ['wy', 'tx', 'kw', 'mg'] },
-  { name: 'gd-xyz', base: 'https://music.gdstudio.xyz/api.php', key: '', style: 'gd', signHost: 'music.gdstudio.xyz', platforms: ['wy', 'tx', 'kw', 'mg'] },
-  { name: 'gd-org', base: 'https://music.gdstudio.org/api.php', key: '', style: 'gd', signHost: 'music.gdstudio.org', platforms: ['wy', 'tx', 'kw', 'mg'] },
-  // 4-6. NeteaseCloudMusicApi Enhanced v4.37-v4.41 public nodes (wy)
-  { name: 'ncm-yiyuzhang', base: 'https://yiyuzhang.xyz', key: '', style: 'ncm', platforms: ['wy'] },
-  { name: 'ncm-yybb', base: 'https://www.yybbmusic.top', key: '', style: 'ncm', platforms: ['wy'] },
-  { name: 'ncm-viniport', base: 'https://viniport.com', key: '', style: 'ncm', platforms: ['wy'] },
+  { name: 'gd-api', base: 'https://music-api.gdstudio.xyz/api.php', key: '', style: 'gd', signHost: 'music.gdstudio.xyz', platforms: ['wy', 'tx', 'kw', 'mg'], timeoutMs: 3200 },
+  { name: 'gd-xyz', base: 'https://music.gdstudio.xyz/api.php', key: '', style: 'gd', signHost: 'music.gdstudio.xyz', platforms: ['wy', 'tx', 'kw', 'mg'], timeoutMs: 2400 },
+  { name: 'gd-org', base: 'https://music.gdstudio.org/api.php', key: '', style: 'gd', signHost: 'music.gdstudio.org', platforms: ['wy', 'tx', 'kw', 'mg'], timeoutMs: 2400 },
+  // 4-6. NeteaseCloudMusicApi Enhanced public nodes (wy)
+  { name: 'ncm-yiyuzhang', base: 'https://yiyuzhang.xyz', key: '', style: 'ncm', platforms: ['wy'], timeoutMs: 2600 },
+  { name: 'ncm-yybb', base: 'https://www.yybbmusic.top', key: '', style: 'ncm', platforms: ['wy'], timeoutMs: 2600 },
+  { name: 'ncm-viniport', base: 'https://viniport.com', key: '', style: 'ncm', platforms: ['wy'], timeoutMs: 2600 },
   // 7-9. Public Meting-API v1.1.2 nodes (wy, tx)
-  { name: 'meting-duanjinglin', base: 'https://music.duanjinglin.com/api', key: '', style: 'meting', platforms: ['wy', 'tx'] },
-  { name: 'meting-pentsuo', base: 'https://music.pentsuo.com/api', key: '', style: 'meting', platforms: ['wy', 'tx'] },
-  { name: 'meting-injahow', base: 'https://api.injahow.cn/meting', key: '', style: 'meting', platforms: ['wy', 'tx'] },
+  { name: 'meting-duanjinglin', base: 'https://music.duanjinglin.com/api', key: '', style: 'meting', platforms: ['wy', 'tx'], timeoutMs: 4000 },
+  { name: 'meting-pentsuo', base: 'https://music.pentsuo.com/api', key: '', style: 'meting', platforms: ['wy', 'tx'], timeoutMs: 4000 },
+  { name: 'meting-injahow', base: 'https://api.injahow.cn/meting', key: '', style: 'meting', platforms: ['wy', 'tx'], timeoutMs: 4000 },
   // 10. Official QQ Music vkey + multi-mirror direct resolver (tx)
-  { name: 'qq-vkey', base: 'https://u.y.qq.com/cgi-bin/musicu.fcg', key: '', style: 'qq-direct', platforms: ['tx'] },
+  { name: 'qq-vkey', base: 'https://u.y.qq.com/cgi-bin/musicu.fcg', key: '', style: 'qq-direct', platforms: ['tx'], timeoutMs: 4500 },
   // 11. Official KuGou mobile & tracker v2 + cross-source smart resolver (kg)
-  { name: 'kugou-direct', base: 'https://m.kugou.com/app/i/getSongInfo.php', key: '', style: 'kg-direct', platforms: ['kg'] },
+  { name: 'kugou-direct', base: 'https://m.kugou.com/app/i/getSongInfo.php', key: '', style: 'kg-direct', platforms: ['kg'], timeoutMs: 4500 },
   // 12. Community lx-music-api-server node with automatic mirror failover (wy, tx, kg, kw, mg)
-  { name: 'huibq', base: 'https://lxmusicapi.onrender.com', key: 'share-v3', style: 'path', platforms: ['wy', 'tx', 'kg', 'kw', 'mg'] },
+  { name: 'huibq', base: 'https://lxmusicapi.onrender.com', key: 'share-v3', style: 'path', platforms: ['wy', 'tx', 'kg', 'kw', 'mg'], timeoutMs: 2800 },
   // 13. TuneHub API node powering ins-music.netlify.app (wy, tx, kw; supports 302 url + X-Source-Switch + search + lrc)
-  { name: 'tunehub-sayqz', base: 'https://music-dl.sayqz.com/api', key: '', style: 'tunehub', platforms: ['wy', 'tx', 'kw'] },
+  { name: 'tunehub-sayqz', base: 'https://music-dl.sayqz.com/api', key: '', style: 'tunehub', platforms: ['wy', 'tx', 'kw'], timeoutMs: 3600 },
   // 14. Yinyueku mkOnlinePlayer / GD-compatible API node (wy, tx, kw, mg)
-  { name: 'yinyueku-gd', base: 'https://www.yinyueku.cn/api.php', key: '', style: 'gd', signHost: 'www.yinyueku.cn', platforms: ['wy', 'tx', 'kw', 'mg'] },
+  { name: 'yinyueku-gd', base: 'https://www.yinyueku.cn/api.php', key: '', style: 'gd', signHost: 'www.yinyueku.cn', platforms: ['wy', 'tx', 'kw', 'mg'], timeoutMs: 2600 },
 ];
 
 /** In-memory health tracker per Worker isolate so unresponsive nodes cool down for 45s. */
@@ -712,13 +712,62 @@ async function resolveCrossSourceUrl(keyword, quality = '320k', signal, targetDu
   }
 
   const gdTxList = await fetchGdSearch('qq', q, 3, 0, signal).catch(() => null);
-  if (gdTxList?.[0]?.id) {
-    txMid = bare(gdTxList[0].id);
-    cover = cover || gdTxList[0].cover || '';
+  const pickScoredCandidate = (list) => {
+    if (!Array.isArray(list) || !list.length) return null;
+    const wantArtist = String(hintMeta?.artist || '')
+      .split(/\s*[\/,，、&]\s*/)[0]
+      ?.trim()
+      .toLowerCase() || '';
+    const scored = list.map((item, idx) => {
+      let score = 0;
+      const sName = String(item?.name || '').toLowerCase();
+      if (!wantLiveOrRemix && /原唱|翻唱|cover|live|remix|伴奏|inst|demo|钢琴版|吉他版|纯音乐|女声版|男声版/i.test(sName)) {
+        score -= 80;
+      }
+      const sArtist = String(item?.artist || '').toLowerCase();
+      if (wantArtist && sArtist) {
+        if (sArtist.includes(wantArtist)) score += 60;
+        else score -= 65;
+      }
+      const sDur = Number(item?.duration) || 0;
+      if (targetDur > 20 && sDur > 20) {
+        const diff = Math.abs(sDur - targetDur);
+        if (diff <= 2) score += 65;
+        else if (diff <= 5) score += 30;
+        else if (diff > 10) score -= 40;
+      }
+      return { item, score: score - idx * 3 };
+    });
+    scored.sort((a, b) => b.score - a.score);
+    const top = scored[0];
+    if (hintMeta?.strictOriginal && top && top.score < 0) return null;
+    return top?.item || list[0];
+  };
+
+  const qqCandidate = gdTxList?.[0] || pickScoredCandidate(await fetchQqSearchDirect(q, 5, 0, signal).catch(() => null));
+  if (qqCandidate?.id) {
+    txMid = bare(qqCandidate.id);
+    cover = cover || qqCandidate.cover || '';
+    const txDur = Number(qqCandidate.duration) || matchedDuration || null;
     const uTx = await fetchGdApiUrl('tencent', txMid, quality, signal).catch(() => '');
-    if (uTx) return { url: uTx, cover, matchedId: `qq:${txMid}` };
+    if (uTx) return { url: uTx, cover, matchedId: `qq:${txMid}`, duration: txDur };
     const uMetingTx = await fetchMetingUrl('https://music.pentsuo.com/api', 'tencent', txMid, quality, signal).catch(() => '');
-    if (uMetingTx) return { url: uMetingTx, cover, matchedId: `qq:${txMid}` };
+    if (uMetingTx) return { url: uMetingTx, cover, matchedId: `qq:${txMid}`, duration: txDur };
+    const uDuanTx = await fetchMetingUrl('https://music.duanjinglin.com/api', 'tencent', txMid, quality, signal).catch(() => '');
+    if (uDuanTx) return { url: uDuanTx, cover, matchedId: `qq:${txMid}`, duration: txDur };
+  }
+
+  const kgCandidate = pickScoredCandidate(await fetchKgSearchDirect(q, 5, 0, signal).catch(() => null));
+  if (kgCandidate?.id) {
+    const kgInfo = await fetchKgSongDirectInfo(kgCandidate.id, signal, null, quality).catch(() => null);
+    if (kgInfo?.url) {
+      return {
+        url: kgInfo.url,
+        cover: cover || kgCandidate.cover || kgInfo.cover || '',
+        matchedId: kgCandidate.id,
+        duration: kgInfo.duration || kgCandidate.duration || matchedDuration || null,
+      };
+    }
   }
 
   return null;
@@ -1381,15 +1430,15 @@ async function resolveViaLx(env, origin, id, level, signal, startAt = 0, hintMet
       };
     } catch (err) {
       if (err?.name === 'AbortError') throw err;
-      lxHealth.set(backend.name, { failUntil: Date.now() + 45_000, lastError: err.message });
+      lxHealth.set(backend.name, { failUntil: Date.now() + 180_000, lastError: err.message });
       tried.push(`${backend.name} ${err.message}`);
       lastErr = err;
     }
   }
 
-  // Final safety net for QQ / KuGou tracks when hintMeta (name + artist) is known:
+  // Final safety net for QQ / KuGou / NetEase VIP tracks when hintMeta (name + artist) is known:
   const keyword = [hintMeta?.name, hintMeta?.artist].filter(Boolean).join(' ').trim();
-  if ((src === 'tx' || src === 'kg') && keyword) {
+  if ((src === 'tx' || src === 'kg' || src === 'wy') && keyword) {
     const matched = await resolveCrossSourceUrl(keyword, quality, signal, hintMeta?.duration, hintMeta).catch(() => null);
     if (matched?.url) {
       const url = matched.url;
@@ -1896,7 +1945,7 @@ async function search(env, q, source, { limit = 30, offset = 0, via = '' } = {},
           const d = await getJson(env, '/qq_music', { msg: q, num: Math.min(limit, 50) }, sub.signal);
           const list = Array.isArray(d.list) ? d.list : Array.isArray(d.data) ? d.data : [];
           if (list.length) {
-            return list.map((it) => ({
+            const items = list.map((it) => ({
               id: `qq:${it.mid || it.id}`,
               name: it.name || '未知歌曲',
               artist: it.singer || it.artist || '未知艺术家',
@@ -1904,6 +1953,28 @@ async function search(env, q, source, { limit = 30, offset = 0, via = '' } = {},
               cover: https(it.cover || it.pic || ''),
               source: 'QQ',
             }));
+            // `/qq_music` omits covers in search results — enrich from direct QQ search quickly
+            if (items.some((x) => !x.cover)) {
+              const covSub = withBackendTimeout(signal, 1600);
+              const direct = await fetchQqSearchDirect(q, limit, offset, covSub.signal)
+                .catch(() => null)
+                .finally(() => covSub.cleanup());
+              if (direct?.length) {
+                const byId = new Map(direct.map((x) => [x.id, x]));
+                const byKey = new Map(
+                  direct.map((x) => [`${String(x.name).trim().toLowerCase()}::${String(x.artist).split(/[\/,，、&]/)[0].trim().toLowerCase()}`, x])
+                );
+                for (const m of items) {
+                  const k = `${String(m.name).trim().toLowerCase()}::${String(m.artist).split(/[\/,，、&]/)[0].trim().toLowerCase()}`;
+                  const hit = byId.get(m.id) || byKey.get(k);
+                  if (hit) {
+                    if (!m.cover && hit.cover) m.cover = hit.cover;
+                    if (!m.duration && hit.duration) m.duration = hit.duration;
+                  }
+                }
+              }
+            }
+            return items;
           }
         } catch (err) {
           if (signal?.aborted) throw err;
@@ -1944,7 +2015,7 @@ async function search(env, q, source, { limit = 30, offset = 0, via = '' } = {},
           const d = await getJson(env, '/kugou_music', { msg: q }, sub.signal);
           const list = Array.isArray(d.list) ? d.list : [];
           if (list.length) {
-            return list.slice(0, limit).map((it) => ({
+            const items = list.slice(0, limit).map((it) => ({
               id: `kg:${it.id}`,
               name: it.name || '未知歌曲',
               artist: it.singer || '未知艺术家',
@@ -1953,6 +2024,22 @@ async function search(env, q, source, { limit = 30, offset = 0, via = '' } = {},
               source: 'KuGou',
               duration: it.duration ?? null,
             }));
+            const covSub = withBackendTimeout(signal, 1600);
+            const direct = await fetchKgSearchDirect(q, limit, offset, covSub.signal)
+              .catch(() => null)
+              .finally(() => covSub.cleanup());
+            if (direct?.length) {
+              const byId = new Map(direct.map((x) => [x.id, x]));
+              const byKey = new Map(
+                direct.map((x) => [`${String(x.name).trim().toLowerCase()}::${String(x.artist).split(/[\/,，、&]/)[0].trim().toLowerCase()}`, x])
+              );
+              for (const m of items) {
+                const k = `${String(m.name).trim().toLowerCase()}::${String(m.artist).split(/[\/,，、&]/)[0].trim().toLowerCase()}`;
+                const hit = byId.get(m.id) || byKey.get(k);
+                if (hit?.cover) m.cover = hit.cover;
+              }
+            }
+            return items;
           }
         } catch (err) {
           if (signal?.aborted) throw err;
@@ -2142,10 +2229,15 @@ async function song(env, origin, id, level, signal, hintMeta = null) {
   const requested = NETEASE_LEVELS.has(level) ? level : 'jymaster';
   const d = await getJson(env, '/163_music', { id: realId, level: requested }, signal);
   const t = Array.isArray(d.data) ? d.data[0] : d.data;
-  if (!t?.url) throw new Error('未找到可播放音源');
+  if (!t?.url || t.freeTrialInfo) {
+    throw new Error(t?.freeTrialInfo ? '网易云仅返回试听片段' : '未找到可播放音源');
+  }
+  const verifiedUrl = await verifyPlayableCandidateUrl(String(t.url), signal);
+  if (!verifiedUrl) throw new Error('网易云返回的音源地址无效');
   return {
     id: t.id,
-    url: https(t.url),
+    rawUrl: verifiedUrl,
+    url: verifiedUrl.startsWith('http://') ? `${origin}/api/stream?url=${encodeURIComponent(verifiedUrl)}` : https(verifiedUrl),
     name: t.name || null,
     artist: t.artist || null,
     album: t.album || null,
@@ -2709,7 +2801,7 @@ async function relayAudio(request, target) {
   }
   out.set('x-content-type-options', 'nosniff');
   out.set('content-disposition', 'inline');
-  out.set('cache-control', 'private, max-age=600');
+  out.set('cache-control', res.ok ? 'private, max-age=600' : 'no-store');
   return new Response(res.body, { status: res.status, headers: out });
 }
 

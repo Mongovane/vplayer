@@ -41,6 +41,35 @@ function makeDB(state) {
       return { first: () => (state.members.length ? { 1: 1 } : null) };
     }
     if (s.startsWith('UPDATE members SET last_seen')) return { run: async () => ({}) };
+    if (s.startsWith('SELECT * FROM members WHERE invite_code') || s.startsWith('SELECT id FROM members WHERE invite_code')) {
+      const list = state.members.filter((m) => m.invite_code === binds[0] && m.is_owner === 0);
+      return {
+        all: async () => ({ results: list }),
+        first: () => list[0] || null,
+      };
+    }
+    if (s.startsWith('SELECT is_owner FROM members WHERE id')) {
+      return { first: () => state.members.find((m) => m.id === binds[0]) || null };
+    }
+    if (s.startsWith('DELETE FROM members WHERE id')) {
+      return {
+        run: async () => {
+          const before = state.members.length;
+          state.members = state.members.filter((m) => !(m.id === binds[0] && m.is_owner === 0));
+          return { meta: { changes: before - state.members.length } };
+        },
+      };
+    }
+    if (s.startsWith('INSERT INTO members')) {
+      return {
+        run: async () => {
+          const isOwner = s.includes(', 1,') ? 1 : 0;
+          const [id, token, name, inviteCode, createdAt, lastSeen] = binds;
+          state.members.push({ id, token, name, invite_code: inviteCode, is_owner: isOwner, created_at: createdAt, last_seen: lastSeen });
+          return { meta: { changes: 1 } };
+        },
+      };
+    }
     if (s.includes('COUNT(*) AS n FROM members')) {
       return { first: () => ({ n: state.members.length }) };
     }
@@ -102,8 +131,38 @@ function makeDB(state) {
         },
       };
     }
+    if (s.startsWith('INSERT INTO invites')) {
+      return {
+        run: async () => {
+          const [code, label, maxUses, createdAt, expiresAt] = binds;
+          state.invites.push({ code, label, max_uses: maxUses, used: 0, created_at: createdAt, expires_at: expiresAt });
+          return { meta: { changes: 1 } };
+        },
+      };
+    }
+    if (s.startsWith('SELECT * FROM invites WHERE code')) {
+      return { first: () => state.invites.find((i) => i.code === binds[0]) || null };
+    }
+    if (s.startsWith('UPDATE invites SET used = used + 1')) {
+      return {
+        run: async () => {
+          const inv = state.invites.find((i) => i.code === binds[0] && (i.max_uses === 0 || i.used < i.max_uses));
+          if (!inv) return { meta: { changes: 0 } };
+          inv.used += 1;
+          return { meta: { changes: 1 } };
+        },
+      };
+    }
     if (s.includes('FROM invites')) {
       return { all: async () => ({ results: state.invites }) };
+    }
+    if (s.startsWith('DELETE FROM member_favorites WHERE member_id')) {
+      return {
+        run: async () => {
+          state.favorites = state.favorites.filter((f) => f.member_id !== binds[0]);
+          return { meta: { changes: 1 } };
+        },
+      };
     }
     if (s.includes('member_favorites')) {
       return { run: async () => ({}), all: async () => ({ results: state.favorites }) };
@@ -147,7 +206,7 @@ function makeDB(state) {
         run: () => wrap(sql, []).run(),
       };
     },
-    batch: async (stmts) => stmts.map(() => ({})),
+    batch: async (stmts) => Promise.all(stmts.map((st) => (st?.run ? st.run() : {}))),
   };
 }
 
@@ -180,9 +239,9 @@ function freshState() {
 }
 
 /** Call the worker the way Pages Functions does. */
-async function call(state, path, { method = 'GET', token, body } = {}) {
+async function call(state, path, { method = 'GET', token, body, headers: extraHeaders } = {}) {
   const url = `https://vplayer.test/api/${path}`;
-  const headers = { 'content-type': 'application/json' };
+  const headers = { 'content-type': 'application/json', ...(extraHeaders || {}) };
   if (token) headers.authorization = `Bearer ${token}`;
   const request = new Request(url, {
     method,
@@ -1253,6 +1312,210 @@ await test("v171 regressions: reject empty tc.qq.com root, reject outer/url->/40
     assert.equal(qqSearch.json.items[0].id, "qq:0039MnYb0qxYhV");
     assert.equal(qqSearch.json.items[0].artist, "周杰伦");
     assert.ok(!seenUrls.some((u) => u.includes("new_json=1")), "c.y.qq.com request must omit new_json=1");
+  } finally {
+    __test.clearLxHealth();
+    globalThis.fetch = realFetch;
+  }
+});
+
+await test("v172 regressions: member invite recovery, multi-use/unlimited invites, cover enrichment, freeTrial rejection, and relayAudio no-store", async () => {
+  __test.clearLxHealth();
+  const state = freshState();
+
+  // 1. Owner creates 5-use and unlimited (0) invites
+  const inv5 = await call(state, "members/invites", {
+    method: "POST",
+    token: "owner-token",
+    body: { label: "朋友们", maxUses: 5 },
+  });
+  assert.equal(inv5.status, 200);
+  assert.equal(inv5.json.invite.maxUses, 5);
+
+  const invUnlim = await call(state, "members/invites", {
+    method: "POST",
+    token: "owner-token",
+    body: { label: "公开体验", maxUses: 0 },
+  });
+  assert.equal(invUnlim.status, 200);
+  assert.equal(invUnlim.json.invite.maxUses, 0);
+
+  // 2. Member redeems single-use AAAA-BBBB as 飞花花花, then recovers existing session on revisit/PWA
+  const firstJoin = await call(state, "members/redeem", {
+    method: "POST",
+    headers: { "cf-connecting-ip": "198.51.100.21" },
+    body: { code: "AAAA-BBBB", name: "飞花花花" },
+  });
+  assert.equal(firstJoin.status, 200, JSON.stringify(firstJoin.json));
+  assert.ok(firstJoin.json.member?.token);
+  const boundInvite = state.invites.find((i) => i.code === "AAAA-BBBB");
+  assert.equal(boundInvite.used, 1);
+
+  const recoverJoin = await call(state, "members/redeem", {
+    method: "POST",
+    headers: { "cf-connecting-ip": "198.51.100.22" },
+    body: { code: "aaaa-bbbb", name: "  飞花花花 " },
+  });
+  assert.equal(recoverJoin.status, 200, JSON.stringify(recoverJoin.json));
+  assert.equal(recoverJoin.json.member?.recovered, true);
+  assert.equal(recoverJoin.json.member?.token, firstJoin.json.member.token);
+  assert.equal(recoverJoin.json.member?.id, firstJoin.json.member.id);
+  assert.equal(boundInvite.used, 1, "re-entry recovery must not consume another invite slot");
+
+  const meRes = await call(state, "members/me", { token: recoverJoin.json.member.token });
+  assert.equal(meRes.status, 200);
+  assert.equal(meRes.json.member?.name, "飞花花花");
+
+  // 3. Wrong or blank nickname on bound single-use invite rejects cleanly without leaking existing nickname
+  const wrongNameJoin = await call(state, "members/redeem", {
+    method: "POST",
+    headers: { "cf-connecting-ip": "198.51.100.23" },
+    body: { code: "AAAA-BBBB", name: "路人甲" },
+  });
+  assert.equal(wrongNameJoin.status, 400);
+  assert.match(wrongNameJoin.json.error || "", /该邀请码已绑定成员/);
+  assert.ok(!String(wrongNameJoin.json.error || "").includes("飞花花花"), "error message must not leak existing member name");
+
+  // 4. Removed member cannot reclaim the consumed single-use invite
+  const delRes = await call(state, "members/remove", {
+    method: "POST",
+    token: "owner-token",
+    body: { memberId: firstJoin.json.member.id },
+  });
+  assert.equal(delRes.status, 200);
+  const afterRemoveJoin = await call(state, "members/redeem", {
+    method: "POST",
+    headers: { "cf-connecting-ip": "198.51.100.24" },
+    body: { code: "AAAA-BBBB", name: "飞花花花" },
+  });
+  assert.equal(afterRemoveJoin.status, 400);
+  assert.equal(afterRemoveJoin.json.error, "邀请码已被用完");
+
+  // 5. Cover enrichment on /qq_music & /kugou_music, NetEase freeTrialInfo -> wy cross-source fallback, and relayAudio no-store on 403
+  globalThis.fetch = async (input) => {
+    const u = String(input?.url ?? input);
+    if (u.includes("api.chksz.com") && u.includes("qq_music")) {
+      return new Response(
+        JSON.stringify({
+          list: [{ mid: "003UaBZ10T3UQB", name: "第三十八年夏至", singer: "河图", album: "风起天阑" }],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }
+    if (u.includes("api.chksz.com") && u.includes("kugou_music")) {
+      return new Response(
+        JSON.stringify({
+          list: [{ id: "KG123456", name: "倾尽天下", singer: "河图", album: "倾尽天下" }],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }
+    if (u.includes("c.y.qq.com/soso/fcgi-bin/client_search_cp")) {
+      const isYiLu = u.includes("%E4%B8%80%E8%B7%AF%E5%90%91%E5%8C%97") || u.includes("一路向北");
+      return new Response(
+        JSON.stringify({
+          code: 0,
+          data: {
+            song: {
+              list: [
+                isYiLu
+                  ? {
+                      songmid: "001YiLuXiangBei",
+                      songname: "一路向北",
+                      singer: [{ name: "周杰伦" }],
+                      albumname: "J III",
+                      albummid: "001AlbumYL",
+                      interval: 295,
+                    }
+                  : {
+                      songmid: "003UaBZ10T3UQB",
+                      songname: "第三十八年夏至",
+                      singer: [{ name: "河图" }],
+                      albumname: "风起天阑",
+                      albummid: "002HetuCover",
+                      interval: 230,
+                    },
+              ],
+            },
+          },
+        }),
+        { status: 200 }
+      );
+    }
+    if (u.includes("mobilecdn.kugou.com/api/v3/search/song")) {
+      return new Response(
+        JSON.stringify({
+          status: 1,
+          data: {
+            info: [
+              {
+                hash: "KG123456",
+                songname: "倾尽天下",
+                singername: "河图",
+                album_name: "倾尽天下",
+                album_img: "http://imge.kugou.com/stdmusic/{size}/20200101/hetu.jpg",
+                duration: 260,
+              },
+            ],
+          },
+        }),
+        { status: 200 }
+      );
+    }
+    if (u.includes("api.chksz.com") && u.includes("163_music")) {
+      return new Response(
+        JSON.stringify({
+          code: 200,
+          data: [
+            {
+              id: 185811,
+              url: "https://m7.music.126.net/trial-clip.mp3",
+              freeTrialInfo: { start: 0, end: 30 },
+              level: "exhigh",
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }
+    if (u.includes("music.pentsuo.com/api") && u.includes("server=tencent") && u.includes("001YiLuXiangBei")) {
+      return new Response(null, { status: 302, headers: { location: "https://dl.stream.qqmusic.qq.com/full-yilu.mp3?vkey=TESTVKEY" } });
+    }
+    if (u.includes("dl.stream.qqmusic.qq.com/full-yilu.mp3")) {
+      return new Response(new Uint8Array([0x49, 0x44, 0x33, 0x03]), {
+        status: 206,
+        headers: { "content-type": "audio/mpeg", "content-range": "bytes 0-3/1024" },
+      });
+    }
+    if (u.includes("cdn.example.com/blocked.mp3")) {
+      return new Response("Forbidden", { status: 403, headers: { "content-type": "text/plain" } });
+    }
+    return new Response(JSON.stringify({ code: 404 }), { status: 404 });
+  };
+  try {
+    const qqCov = await call(state, "search?q=%E6%B2%B3%E5%9B%BE&source=qq", { token: "member-token" });
+    assert.equal(qqCov.status, 200, JSON.stringify(qqCov.json));
+    assert.ok(qqCov.json.items.length >= 1);
+    assert.match(qqCov.json.items[0].cover || "", /002HetuCover\.jpg/, "QQ search via chksz must enrich blank cover");
+
+    const kgCov = await call(state, "search?q=%E6%B2%B3%E5%9B%BE&source=kg", { token: "member-token" });
+    assert.equal(kgCov.status, 200, JSON.stringify(kgCov.json));
+    assert.ok(kgCov.json.items.length >= 1);
+    assert.match(kgCov.json.items[0].cover || "", /imge\.kugou\.com/, "KuGou search via chksz must enrich blank cover");
+
+    const wyTrialFallback = await call(
+      state,
+      `song?id=185811&level=exhigh&name=${encodeURIComponent("一路向北")}&artist=${encodeURIComponent("周杰伦")}&duration=295`,
+      { token: "member-token" }
+    );
+    assert.equal(wyTrialFallback.status, 200, JSON.stringify(wyTrialFallback.json));
+    assert.ok(!String(wyTrialFallback.json.song.url).includes("trial-clip"), "freeTrialInfo clip must be rejected");
+    assert.equal(wyTrialFallback.json.song.url, "https://dl.stream.qqmusic.qq.com/full-yilu.mp3?vkey=TESTVKEY");
+
+    const stream403 = await call(state, `stream?url=${encodeURIComponent("https://cdn.example.com/blocked.mp3")}`, {
+      token: "member-token",
+    });
+    assert.equal(stream403.status, 403);
+    assert.equal(stream403.headers.get("cache-control"), "no-store");
   } finally {
     __test.clearLxHealth();
     globalThis.fetch = realFetch;

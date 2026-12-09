@@ -167,6 +167,7 @@ const el = {
   memberLogoutBtn: $('memberLogoutBtn'),
   ownerPanel: $('ownerPanel'),
   createInviteBtn: $('createInviteBtn'),
+  inviteUsesSelect: $('inviteUsesSelect'),
   inviteList: $('inviteList'),
   inviteCount: $('inviteCount'),
   memberList: $('memberList'),
@@ -2297,33 +2298,35 @@ const cloudList = new TrackList({
       cached
         ? { icon: 'cached', label: '已离线，再点删除本机文件', on: true, confirm: true, run: removeOffline }
         : { icon: 'download', label: '下载到设备', run: enqueueDownload },
-      {
-        icon: 'trash',
-        label: '从云端曲库删除',
-        confirm: true,
-        run: async (row) => {
-          try {
-            await api.libraryRemove(row.id);
-            cloudTracks = cloudTracks.filter((t) => normId(t.id) !== normId(row.id));
-            const nextIds = new Set(store.get().libraryIds);
-            nextIds.delete(String(row.id));
-            nextIds.delete(normId(row.id));
-            const rKey = normKey(row);
-            markFavDeleted(row);
-            const nextFavs = store.get().favorites.filter(
-              (f) => normId(f.id) !== normId(row.id) && (!rKey || normKey(f) !== rKey)
-            );
-            store.set({ libraryIds: nextIds, favorites: nextFavs });
-            el.cloudCount.textContent = cloudTracks.length ? String(cloudTracks.length) : '';
-            showLibrarySection();
-            paintStorage();
-            toast(`已从云端删除 · ${row.name}`);
-          } catch (err) {
-            toast(err.message, 'error');
-          }
-        },
-      },
-    ];
+      currentAuthRole === 'member'
+        ? null
+        : {
+            icon: 'trash',
+            label: '从云端曲库删除',
+            confirm: true,
+            run: async (row) => {
+              try {
+                await api.libraryRemove(row.id);
+                cloudTracks = cloudTracks.filter((t) => normId(t.id) !== normId(row.id));
+                const nextIds = new Set(store.get().libraryIds);
+                nextIds.delete(String(row.id));
+                nextIds.delete(normId(row.id));
+                const rKey = normKey(row);
+                markFavDeleted(row);
+                const nextFavs = store.get().favorites.filter(
+                  (f) => normId(f.id) !== normId(row.id) && (!rKey || normKey(f) !== rKey)
+                );
+                store.set({ libraryIds: nextIds, favorites: nextFavs });
+                el.cloudCount.textContent = cloudTracks.length ? String(cloudTracks.length) : '';
+                showLibrarySection();
+                paintStorage();
+                toast(`已从云端删除 · ${row.name}`);
+              } catch (err) {
+                toast(err.message, 'error');
+              }
+            },
+          },
+    ].filter(Boolean);
   },
 });
 
@@ -3452,16 +3455,19 @@ function saveSession() {
       );
       return;
     }
+    const sliceStart = s.index >= 800 ? Math.max(0, s.index - 400) : 0;
+    const slicedTracks = s.tracks.slice(sliceStart, sliceStart + 800);
+    const savedIndex = s.index >= 0 ? s.index - sliceStart : -1;
     localStorage.setItem(
       SESSION_KEY,
       JSON.stringify({
         name: s.playlistName,
         id: s.playlistId,
-        index: s.index,
+        index: savedIndex,
         elapsed: Math.floor(s.elapsed),
         upNext: s.upNext.slice(0, 50),
-        // Cap the stored queue: a 5000-track playlist would blow the quota.
-        tracks: s.tracks.slice(0, 800),
+        // Cap the stored queue around the playhead so a huge playlist keeps the active track.
+        tracks: slicedTracks,
       })
     );
   } catch {
@@ -3469,7 +3475,7 @@ function saveSession() {
   }
 }
 
-async function restoreSession() {
+async function restoreSession({ resolveAudio = true } = {}) {
   let saved = null;
   try {
     saved = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null');
@@ -3497,6 +3503,7 @@ async function restoreSession() {
   });
   queueList.render(true);
   paintContext();
+  if (!resolveAudio) return true;
   const restoredId = String(normalizedTracks[index]?.id ?? '');
   try {
     await engine.playIndex(index, { autoplay: false });
@@ -5474,6 +5481,20 @@ function bindEvents() {
             toast(`邀请码：${inv.code}`);
           }
         });
+        const copyLink = document.createElement('button');
+        copyLink.type = 'button';
+        copyLink.className = 'sfile__act';
+        copyLink.textContent = '链接';
+        copyLink.title = '复制直达邀请链接';
+        copyLink.addEventListener('click', async () => {
+          const shareUrl = `${location.origin}/?invite=${inv.code}`;
+          try {
+            await navigator.clipboard.writeText(shareUrl);
+            toast(`已复制邀请链接 · ${inv.code}`);
+          } catch {
+            toast(`邀请链接：${shareUrl}`);
+          }
+        });
         const del = document.createElement('button');
         del.type = 'button';
         del.className = 'sfile__act sfile__act--danger';
@@ -5505,7 +5526,7 @@ function bindEvents() {
           }
         });
 
-        row.append(meta, copy, del);
+        row.append(meta, copy, copyLink, del);
         el.inviteList.append(row);
       }
 
@@ -5525,7 +5546,21 @@ function bindEvents() {
         meta.append(name, sub);
         row.append(meta);
         if (!m.is_owner) {
-          const del = document.createElement('button');
+          const copyLink = document.createElement('button');
+        copyLink.type = 'button';
+        copyLink.className = 'sfile__act';
+        copyLink.textContent = '链接';
+        copyLink.title = '复制直达邀请链接';
+        copyLink.addEventListener('click', async () => {
+          const shareUrl = `${location.origin}/?invite=${inv.code}`;
+          try {
+            await navigator.clipboard.writeText(shareUrl);
+            toast(`已复制邀请链接 · ${inv.code}`);
+          } catch {
+            toast(`邀请链接：${shareUrl}`);
+          }
+        });
+        const del = document.createElement('button');
           del.type = 'button';
           del.className = 'sfile__act sfile__act--danger';
           del.textContent = '移除';
@@ -5692,10 +5727,47 @@ function bindEvents() {
   });
 
   // ---- Login gate handlers (mirror the settings join/claim) ----
+  const parseInviteFromLocation = () => {
+    try {
+      const sp = new URLSearchParams(location.search);
+      const qCode = (sp.get('invite') || sp.get('code') || '').trim().toUpperCase();
+      if (/^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(qCode)) return qCode;
+      const m = location.pathname.match(/^\/([A-Za-z0-9]{4}-[A-Za-z0-9]{4})\/?$/);
+      if (m) return m[1].toUpperCase();
+    } catch {}
+    return '';
+  };
+
+  const prefillInviteInputs = () => {
+    let code = parseInviteFromLocation();
+    try {
+      if (code) sessionStorage.setItem('vane.pendingInvite', code);
+      else code = (sessionStorage.getItem('vane.pendingInvite') || '').trim().toUpperCase();
+    } catch {}
+    if (!code) return;
+    if (el.gateCode && !el.gateCode.value.trim()) el.gateCode.value = code;
+    if (el.inviteCodeInput && !el.inviteCodeInput.value.trim()) el.inviteCodeInput.value = code;
+  };
+  prefillInviteInputs();
+
+  const cleanInviteLocation = () => {
+    try {
+      if (parseInviteFromLocation()) {
+        history.replaceState(null, '', '/');
+      }
+    } catch {}
+  };
+
   async function gateSucceed() {
-    // Reload so every request now carries the token from the start.
+    // Strip invite code from URL before reload so bookmarks/iOS A2HS save `/` cleanly.
+    try { sessionStorage.removeItem('vane.pendingInvite'); } catch {}
     el.loginGate.hidden = true;
-    location.reload();
+    syncMainStageLanyardActivity();
+    if (parseInviteFromLocation()) {
+      location.replace('/');
+    } else {
+      location.reload();
+    }
   }
   el.gateJoinBtn.addEventListener('click', async () => {
     const code = el.gateCode.value.trim().toUpperCase();
@@ -5731,6 +5803,10 @@ function bindEvents() {
     el.joinStatus.textContent = '加入中…';
     try {
       const member = await api.joinWithInvite(code, el.memberNameInput.value.trim());
+      try { sessionStorage.removeItem('vane.pendingInvite'); } catch {}
+      cleanInviteLocation();
+      if (el.loginGate) el.loginGate.hidden = true;
+      syncMainStageLanyardActivity();
       await refreshCloudLibrary();
       // Pull the member's cloud favourites into the local store (merge) AFTER libraryIds is populated.
       try {
@@ -5744,8 +5820,12 @@ function bindEvents() {
         }
       } catch {}
       el.joinStatus.textContent = `已加入 · ${member.name}`;
-      toast(`欢迎，${member.name}`);
+      toast(member.recovered ? `欢迎回来，${member.name}` : `欢迎，${member.name}`);
       paintMembership();
+      const audioEl = engine.element?.();
+      if (audioEl && !audioEl.src && !store.get().playing && store.get().index >= 0) {
+        engine.playIndex(store.get().index, { autoplay: false }).catch(() => {});
+      }
     } catch (err) {
       el.joinStatus.textContent = err.message;
     }
@@ -5759,6 +5839,9 @@ function bindEvents() {
     el.claimStatus.textContent = '认领中…';
     try {
       const owner = await api.bootstrapOwner(secret, el.memberNameInput.value.trim() || 'Owner');
+      cleanInviteLocation();
+      if (el.loginGate) el.loginGate.hidden = true;
+      syncMainStageLanyardActivity();
       el.ownerSecretInput.value = '';
       el.claimStatus.textContent = owner.existing ? '已恢复 Owner' : '已成为 Owner';
       await refreshCloudLibrary();
@@ -5819,13 +5902,23 @@ function bindEvents() {
   });
 
   el.createInviteBtn.addEventListener('click', async () => {
+    if (el.createInviteBtn.disabled) return;
+    el.createInviteBtn.disabled = true;
     try {
-      const invite = await api.createInvite({ maxUses: 1 });
-      toast(`邀请码：${invite.code}`);
-      try { await navigator.clipboard.writeText(invite.code); } catch {}
+      const rawMax = Number(el.inviteUsesSelect?.value ?? 1);
+      const maxUses = rawMax === 0 ? 0 : (Math.max(1, rawMax) || 1);
+      const invite = await api.createInvite({ maxUses });
+      const shareUrl = `${location.origin}/?invite=${invite.code}`;
+      toast(`已生成邀请码：${invite.code}`);
+      try {
+        await navigator.clipboard.writeText(shareUrl);
+        toast(`已复制邀请链接 · ${invite.code}`);
+      } catch {}
       paintOwnerPanel();
     } catch (err) {
       toast(err.message, 'error');
+    } finally {
+      el.createInviteBtn.disabled = false;
     }
   });
 
@@ -7384,12 +7477,20 @@ async function boot() {
     raisePanel(true);
   }
 
-  const APP_BUILD_VER_EARLY = 'V171';
+  const APP_BUILD_VER_EARLY = 'V172';
   const verBadgeEarly = document.querySelector('#settingsScrim .vr');
   if (verBadgeEarly) {
     verBadgeEarly.textContent = `VANE · ${APP_BUILD_VER_EARLY}`;
   }
   await refreshOfflineIds().catch(() => {});
+  const hasSavedToken = Boolean(api.memberToken());
+  const healthPromise = api
+    .health()
+    .catch(() =>
+      new Promise((r) => setTimeout(r, 1200))
+        .then(() => api.health())
+        .catch(() => null)
+    );
 
   if (sharedPlaylist) {
     el.playlistInput.value = sharedPlaylist;
@@ -7403,7 +7504,7 @@ async function boot() {
     showView('search');
     await runSearch();
   } else {
-    const restored = await restoreSession();
+    const restored = await restoreSession({ resolveAudio: hasSavedToken });
     if (restored === true || restored === 'cleared') {
       showView('queue');
     } else if (store.get().favorites.length) {
@@ -7433,7 +7534,9 @@ async function boot() {
       paintContext();
       paintReadout();
       showView('queue');
-      engine.playIndex(0, { autoplay: false }).catch(() => {});
+      if (hasSavedToken) {
+        engine.playIndex(0, { autoplay: false }).catch(() => {});
+      }
     }
   }
   paintFavourites();
@@ -7441,33 +7544,40 @@ async function boot() {
   paintReadout();
   sessionReady = true;
 
-  // Config only, no upstream probe — this is free and tells us whether the
-  // fallback resolver and the cloud library exist, which decides if their
-  // controls show at all. Retries once because a single failed probe at boot
-  // was hiding the library controls (全部入库) even though R2/D1 were configured.
-  // If any request comes back 401 — token expired, or the owner removed this
-  // member — clear the dead token and show the login gate rather than letting
-  // the app fail silently. Debounced so a burst of 401s shows the gate once.
   let gateShownForAuth = false;
-  api.setUnauthorizedHandler(() => {
+  api.setUnauthorizedHandler((sentAuth = true) => {
     if (gateShownForAuth) return;
     gateShownForAuth = true;
-    api.setMemberToken('');
+    if (sentAuth) api.setMemberToken('');
     el.loginGate.hidden = false;
     syncMainStageLanyardActivity();
-    if (el.gateStatus) el.gateStatus.textContent = '登录已失效，请重新加入';
+    if (el.gateStatus) {
+      el.gateStatus.textContent = sentAuth ? '登录已失效，请凭原邀请码与昵称重新佩牌' : '';
+    }
   });
 
   const applyHealth = (h) => {
+    if (!h) return;
     store.set({
       fallbackAvailable: h.fallbackConfigured !== false,
       libraryAvailable: Boolean(h.libraryConfigured),
     });
     // Gate the app if this deployment requires membership and we're not signed in.
-    el.loginGate.hidden = !(h.authRequired && !h.signedIn);
+    const mustGate = Boolean(h.authRequired && !h.signedIn);
+    el.loginGate.hidden = !mustGate;
     syncMainStageLanyardActivity();
+    if (!mustGate && /^\/[A-Za-z0-9]{4}-[A-Za-z0-9]{4}\/?$/.test(location.pathname)) {
+      try { history.replaceState(null, '', '/'); } catch {}
+    }
+    if (!mustGate && !hasSavedToken) {
+      const audioEl = engine.element?.();
+      const sNow = store.get();
+      if (audioEl && !audioEl.src && !sNow.playing && sNow.index >= 0) {
+        engine.playIndex(sNow.index, { autoplay: false }).catch(() => {});
+      }
+    }
     (async () => {
-      if (!h.authRequired || h.signedIn) {
+      if (!mustGate) {
         await refreshCloudLibrary();
       } else {
         cloudLibraryInitialLoaded = true;
@@ -7479,16 +7589,7 @@ async function boot() {
       paintReadout();
     })();
   };
-  api
-    .health()
-    .then(applyHealth)
-    .catch(() =>
-      // One retry after a short delay; a cold Worker sometimes drops the first.
-      new Promise((r) => setTimeout(r, 1200))
-        .then(() => api.health())
-        .then(applyHealth)
-        .catch(() => {})
-    );
+  healthPromise.then(applyHealth);
 
   // Anything stored before downloads were length-checked could be short, and a
   // short file plays for a while and then stops with nothing explaining it.
@@ -7508,7 +7609,7 @@ async function boot() {
   // Look for library additions at launch and whenever the app comes back into
   // view. This calls /api/library, which is free — it reads D1, not the metered
   // upstream — so it can be done casually.
-  const APP_BUILD_VER = 'V171';
+  const APP_BUILD_VER = 'V172';
   const verBadge = document.querySelector('#settingsScrim .vr');
   if (verBadge) {
     verBadge.textContent = `VANE · ${APP_BUILD_VER}`;
@@ -7550,7 +7651,7 @@ async function boot() {
       }
       location.reload();
     });
-    navigator.serviceWorker.register('/sw.js?v=v171', { updateViaCache: 'none' }).then((reg) => {
+    navigator.serviceWorker.register('/sw.js?v=v172', { updateViaCache: 'none' }).then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
   }
