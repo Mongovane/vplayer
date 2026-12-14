@@ -53,6 +53,24 @@
     var metaStatus = document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');
     if (metaStatus) metaStatus.setAttribute('content', isPassSkin ? 'default' : 'black-translucent');
 
+    try {
+      var locSearch = window.location.search || '';
+      if (locSearch.indexOf('mt=') !== -1 || locSearch.indexOf('install_pass=') !== -1) {
+        var sp = new URLSearchParams(locSearch);
+        var handoff = (sp.get('mt') || sp.get('install_pass') || '').trim();
+        if (handoff && /^[A-Za-z0-9_.-]{4,256}$/.test(handoff)) {
+          localStorage.setItem('vane.memberToken', handoff);
+        }
+        sp.delete('mt');
+        sp.delete('install_pass');
+        var nextQs = sp.toString();
+        var nextUrl = (window.location.pathname || '/') + (nextQs ? '?' + nextQs : '') + (window.location.hash || '');
+        if (window.history && window.history.replaceState) {
+          window.history.replaceState(null, '', nextUrl || '/');
+        }
+      }
+    } catch {}
+
     var authRequiredHint = false;
     var hasMemberToken = false;
     try {
@@ -149,7 +167,7 @@
       docEl.classList.remove('is-booting');
     }, 1800);
 
-    var VER = 'v176';
+    var VER = 'v177';
     var prev = localStorage.getItem('vane:build');
     if (prev !== VER) {
       localStorage.setItem('vane:build', VER);

@@ -330,21 +330,56 @@ function syncDocumentThemeMeta(isPassSkin, paperColor = '#f8f3f4') {
  */
 let deferredInstall = null;
 
+function syncPwaManifestLink() {
+  const link = $('appManifest');
+  if (!link || link.__missing) return;
+  const tok = api.memberToken();
+  link.setAttribute('href', tok ? `/api/manifest?token=${encodeURIComponent(tok)}` : '/manifest.webmanifest');
+}
+
+function setIosInstallUrlActive(enable) {
+  try {
+    if (enable) {
+      const tok = api.memberToken();
+      if (!tok) return;
+      const u = new URL(location.href);
+      u.searchParams.set('source', 'pwa');
+      u.searchParams.set('mt', tok);
+      history.replaceState(null, '', u.pathname + '?' + u.searchParams.toString());
+    } else if (location.search.includes('mt=')) {
+      const u = new URL(location.href);
+      u.searchParams.delete('mt');
+      u.searchParams.delete('install_pass');
+      const qs = u.searchParams.toString();
+      history.replaceState(null, '', u.pathname + (qs ? '?' + qs : '') + (u.hash || ''));
+    }
+  } catch {}
+}
+
+let maybeShowIosInstallHint = () => {};
+
 function initInstall() {
   const row = $('installRow');
   const btn = $('installBtn');
   if (!row || !btn) return;
 
+  syncPwaManifestLink();
+  const hintTextEl = $('iosInstallHintText');
+  const setHint = (msg) => {
+    if (hintTextEl && !hintTextEl.__missing) hintTextEl.textContent = msg;
+    el.iosInstallHint.classList.add('on');
+  };
+
   const standalone =
     window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
   if (standalone) { row.hidden = true; return; }
 
+  const ua = navigator.userAgent || '';
+  const isInAppBrowser = /MicroMessenger|MQQBrowser|QQ\//i.test(ua);
   const isIOS =
-    /iPhone|iPad|iPod/.test(navigator.userAgent) ||
-    (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+    /iPhone|iPad|iPod/.test(ua) ||
+    (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
   if (isIOS) {
-    // iOS never fires beforeinstallprompt, so explain the system share-sheet
-    // step rather than hiding the row or leaving an inert button.
     row.hidden = false;
   }
 
@@ -357,31 +392,47 @@ function initInstall() {
   window.addEventListener('appinstalled', () => {
     deferredInstall = null;
     row.hidden = true;
-    toast('已添加到主屏幕');
+    setIosInstallUrlActive(false);
+    toast('已安装到手机桌面');
   });
 
-  if (isIOS && !standalone) {
-    try {
-      if (!localStorage.getItem('vane.hint')) {
-        el.iosInstallHint.classList.add('on');
-      }
-    } catch {}
+  if (isInAppBrowser) {
+    setHint('点右上角「···」用系统浏览器打开，支持息屏连播和桌面安装');
   }
+
+  maybeShowIosInstallHint = () => {
+    if (!isIOS || standalone || isInAppBrowser) return;
+    try {
+      if (localStorage.getItem('vane.hint')) return;
+    } catch {}
+    setIosInstallUrlActive(true);
+    setHint('点底部「分享」→「添加到主屏幕」，仅限本人设备免重登');
+  };
+
   el.iosInstallHintClose.addEventListener('click', () => {
     el.iosInstallHint.classList.remove('on');
-    try { localStorage.setItem('vane.hint', '1'); } catch {}
+    setIosInstallUrlActive(false);
+    if (!isInAppBrowser) {
+      try { localStorage.setItem('vane.hint', '1'); } catch {}
+    }
   });
 
   btn.addEventListener('click', async () => {
+    syncPwaManifestLink();
+    if (isInAppBrowser) {
+      setHint('点右上角「···」用系统浏览器打开，支持息屏连播和桌面安装');
+      return;
+    }
     if (!deferredInstall) {
-      el.iosInstallHint.classList.add('on');
+      setIosInstallUrlActive(true);
+      setHint('点底部「分享」→「添加到主屏幕」，仅限本人设备免重登');
       return;
     }
     deferredInstall.prompt();
     const { outcome } = await deferredInstall.userChoice;
     deferredInstall = null;
-    row.hidden = true;
-    if (outcome === 'dismissed') toast('已取消');
+    if (outcome !== 'dismissed') row.hidden = true;
+    else toast('已取消');
   });
 }
 
@@ -605,11 +656,65 @@ function currentPlayingTrack() {
 
 let lastReadoutTitle = null;
 
+const FRIENDLY_SOURCE = { 163: '网易云', qq: 'QQ', kg: '酷狗' };
+
+function friendlyQualityOnly(level, rawLabel = '') {
+  const txt = `${level || ''} ${rawLabel || ''}`.toLowerCase();
+  if (txt.includes('jymaster') || txt.includes('母带')) return '母带';
+  if (txt.includes('hires') || txt.includes('高解析')) return '高解析';
+  if (txt.includes('lossless') || txt.includes('flac') || txt.includes('无损')) return '无损';
+  if (txt.includes('exhigh') || txt.includes('320') || txt.includes('高清')) return '高清';
+  if (txt.includes('standard') || txt.includes('128') || txt.includes('标准')) return '标准';
+  return '自动';
+}
+
+function friendlyQualityBadge(t, s, level) {
+  if (!t) return '自动';
+  const raw = String(s?.levelLabel || '');
+  const low = raw.toLowerCase();
+  if (raw.includes('测速寻源')) return '找线中…';
+  if (raw.includes('切换备用') || raw.includes('正在换线')) return '正在换线…';
+  const qName = friendlyQualityOnly(level, raw);
+  if (low.includes('离线')) return `${qName} · 已离线`;
+  if (low.includes('lib') || low.includes('库')) return `${qName} · 共享曲库`;
+  if (low.includes('降级')) return '标准 · 流畅线路';
+  if (
+    low.includes('meting') ||
+    low.includes('gd-api') ||
+    low.includes('vkey') ||
+    low.includes('kugou') ||
+    low.includes('direct') ||
+    low.includes('直连') ||
+    low.includes('备用') ||
+    low.includes('custom') ||
+    low.includes('primary')
+  ) {
+    return `${qName} · 在线专线`;
+  }
+  return qName;
+}
+
+function friendlyPlaybackError(raw) {
+  const msg = String(raw || '').trim();
+  if (!msg) return '';
+  if (/401|失效|登录/.test(msg)) return '通行凭证已过期，请重新进入';
+  if (/后台切歌/.test(msg)) return '手机锁屏暂停了切换，点播放继续';
+  if (/断点|网络中断/.test(msg)) return '网络波动暂停了，点播放从断点继续';
+  if (/离线/.test(msg)) return '本机文件损坏，请重新下载这首歌';
+  if (/连续多首/.test(msg)) return '当前网络不太稳，换首歌或稍后再试';
+  if (
+    /502|503|404|超时|timeout|熔断|备用源|节点|upstream|meting|gd-|vkey|kugou|url|打不开|地址无法加载|解析失败|暂不可用/i.test(msg)
+  ) {
+    return '这首歌当前线路有点堵';
+  }
+  return msg;
+}
+
 function paintReadout() {
   const s = store.get();
   const t = currentPlayingTrack();
 
-  const titleText = t?.name || 'Nothing on the air';
+  const titleText = t?.name || '选一首歌开始吧';
   // paintReadout runs for a dozen unrelated keys (quality, favourites, loading…).
   // Rebuilding the title node and measuring it forces a layout each time, so it
   // is only done when the words actually changed.
@@ -635,17 +740,19 @@ function paintReadout() {
   }
   el.artist.textContent = t
     ? [t.artist, t.album].filter(Boolean).join(' · ') || '—'
-    : 'Load a playlist or search to begin';
+    : '点搜索或榜单挑喜欢的歌';
   el.artist.dataset.clickable = String(Boolean(t?.artist));
   el.artist.title = t?.artist ? `搜索歌手 · ${t.artist}` : '';
   document.title = t ? `${t.name} · ${t.artist}` : 'VPlayer · Vane';
   paintNowFav();
 
   const level = t?.level || api.resolveQuality(s.quality);
-  el.qualityText.textContent = t ? s.levelLabel || api.labelOf(level) : 'bft —';
+  el.qualityText.textContent = friendlyQualityBadge(t, s, level);
   paintBeaufort(t ? api.forceOf(level) : null);
 
-  el.sourceChip.textContent = t ? api.SOURCE_NAME[api.sourceOf(t.id)] || t.source || '—' : '—';
+  el.sourceChip.textContent = t
+    ? FRIENDLY_SOURCE[api.sourceOf(t.id)] || api.SOURCE_NAME[api.sourceOf(t.id)] || t.source || '—'
+    : '—';
 
 
   // The resolver is a setting, not a per-track control, so it isn't shown on
@@ -660,22 +767,23 @@ function paintReadout() {
     });
   }
 
-  el.fault.hidden = !s.playbackError;
-  if (s.playbackError && t?.id && !s.loading) {
+  const friendlyErr = friendlyPlaybackError(s.playbackError);
+  el.fault.hidden = !friendlyErr;
+  if (friendlyErr && t?.id && !s.loading) {
     el.fault.dataset.retry = 'true';
-    el.fault.title = '点击切换健康备用源并重试当前歌曲';
-    el.fault.textContent = `${s.playbackError}（点击换源重试）`;
+    el.fault.title = '点一下自动换一条线路播放';
+    el.fault.textContent = `${friendlyErr}（点这里换线试试）`;
   } else {
     el.fault.dataset.retry = 'false';
     el.fault.title = '';
-    el.fault.textContent = s.playbackError || '';
+    el.fault.textContent = friendlyErr;
   }
 
   const posTag = s.index >= 0 && s.tracks.length ? `${s.index + 1}/${s.tracks.length}` : `${s.tracks.length}`;
   const primaryArtist = t?.artist ? String(t.artist).split(/[\/、,&，]/)[0].trim() : '';
   el.stationRead.textContent = s.tracks.length
     ? `${primaryArtist ? primaryArtist + ' · ' : ''}${s.playlistName || '典藏精选'} · ${posTag}`
-    : 'no signal';
+    : '等待选曲';
 
   el.queueCount.textContent = s.tracks.length ? String(s.tracks.length) : '';
   el.station.dataset.loading = String(s.loading);
@@ -1497,7 +1605,7 @@ const queueList = new TrackList({
   progress: () => downloads,
   onPrewarm: (item) => engine.prewarmTrack?.(item),
   onActivate: (_item, index) => {
-    engine.playIndex(index).catch((err) => toast(err.message, 'error'));
+    engine.playIndex(index).catch((err) => toast(friendlyPlaybackError(err.message), 'error'));
   },
   actions: (item, index) => [
     {
@@ -1548,7 +1656,7 @@ function removeAt(index) {
   paintContext();
   if (wasCurrent && nextIdx >= 0) {
     if (wasPlaying) {
-      engine.playIndex(nextIdx).catch((err) => toast(err.message, 'error'));
+      engine.playIndex(nextIdx).catch((err) => toast(friendlyPlaybackError(err.message), 'error'));
     } else {
       store.set({ track: tracks[nextIdx], elapsed: 0, duration: 0, lyrics: [], lyricIndex: -1 });
       saveSession();
@@ -1587,7 +1695,7 @@ function playFrom(tracks, { name = '', id = null, at = 0, autoplay = true } = {}
   queueList.render(true);
   paintContext();
   if (autoplay && list.length) {
-    engine.playIndex(Math.max(0, at)).catch((err) => toast(err.message, 'error'));
+    engine.playIndex(Math.max(0, at)).catch((err) => toast(friendlyPlaybackError(err.message), 'error'));
   }
 }
 
@@ -1646,7 +1754,7 @@ function playFromBrowse(list, at, name) {
       };
       store.set({ tracks: nextTracks });
     }
-    engine.playIndex(existing).catch((err) => toast(err.message, 'error'));
+    engine.playIndex(existing).catch((err) => toast(friendlyPlaybackError(err.message), 'error'));
     return;
   }
 
@@ -1656,7 +1764,7 @@ function playFromBrowse(list, at, name) {
   store.set({ tracks });
   queueList.render(true);
   paintContext();
-  engine.playIndex(insertAt).catch((err) => toast(err.message, 'error'));
+  engine.playIndex(insertAt).catch((err) => toast(friendlyPlaybackError(err.message), 'error'));
 }
 
 /**
@@ -1745,7 +1853,7 @@ function paintContext() {
         store.set({ upNext: rest });
         queueList.render(true);
         paintContext();
-        engine.playIndex(existIdx).catch((err) => toast(err.message, 'error'));
+        engine.playIndex(existIdx).catch((err) => toast(friendlyPlaybackError(err.message), 'error'));
         return;
       }
       const at = cur.index >= 0 ? cur.index + 1 : 0;
@@ -1754,7 +1862,7 @@ function paintContext() {
       store.set({ tracks, upNext: rest });
       queueList.render(true);
       paintContext();
-      engine.playIndex(at).catch((err) => toast(err.message, 'error'));
+      engine.playIndex(at).catch((err) => toast(friendlyPlaybackError(err.message), 'error'));
     });
 
     const acts = document.createElement('span');
@@ -2700,7 +2808,7 @@ function playFromChart(at = 0) {
   });
   queueList.render(true);
   paintContext();
-  if (index >= 0) engine.playIndex(index).catch((err) => toast(err.message, 'error'));
+  if (index >= 0) engine.playIndex(index).catch((err) => toast(friendlyPlaybackError(err.message), 'error'));
 }
 
 chartList = new TrackList({
@@ -3091,7 +3199,7 @@ async function runSearch() {
     const index = store.get().tracks.length - 1;
     queueList.render(true);
     paintContext();
-    engine.playIndex(index).catch((err) => toast(err.message, 'error'));
+    engine.playIndex(index).catch((err) => toast(friendlyPlaybackError(err.message), 'error'));
     if (isNarrow()) raisePanel(false);
     return;
   }
@@ -3923,11 +4031,11 @@ async function openPostcard(customLineIndex = null, themeOverride = null) {
   // 4. Header telemetry (Beaufort + Bearing)
   const deg = Math.round(store.bearing());
   const level = t?.level || api.resolveQuality(s.quality);
-  const bftLabel = s.levelLabel || api.labelOf(level);
+  const bftLabel = friendlyQualityBadge(t, s, level);
   ctx.fillStyle = '#d8a24a';
   ctx.font = '600 18px ui-monospace, SFMono-Regular, monospace';
   ctx.textAlign = 'left';
-  ctx.fillText(`VANE LOG · ${bftLabel.toUpperCase()}`, 56, 72);
+  ctx.fillText(`VANE · ${bftLabel}`, 56, 72);
   ctx.textAlign = 'right';
   ctx.fillStyle = '#84b4c8';
   ctx.fillText(`BEARING ${String(deg).padStart(3, '0')}°`, W - 56, 72);
@@ -3937,7 +4045,7 @@ async function openPostcard(customLineIndex = null, themeOverride = null) {
   const idx = customLineIndex != null && customLineIndex >= 0
     ? customLineIndex
     : Math.max(0, s.lyricIndex);
-  const mainLine = lines[idx]?.words || t?.name || 'Nothing on the air';
+  const mainLine = lines[idx]?.words || t?.name || '选一首歌开始吧';
   const subLine = lines[idx]?.trans || lines[idx + 1]?.words || '';
 
   ctx.textAlign = 'center';
@@ -4136,8 +4244,9 @@ function buildLiveStagePassMeta(themeId = activeCrewChar) {
   const preset = AI_CREW_CHARACTERS[themeId] || AI_CREW_CHARACTERS.crimson;
   const t = currentPlayingTrack();
   const level = api.resolveQuality(s.quality);
-  const bftLabel = s.levelLabel || api.labelOf(level);
-  const shortQuality = String(bftLabel).split('·')[0].trim().toUpperCase() || 'HI-RES';
+  const bftLabel = friendlyQualityBadge(t, s, level);
+  const shortQuality = friendlyQualityOnly(level, s.levelLabel);
+  const srcName = t ? FRIENDLY_SOURCE[api.sourceOf(t.id)] || String(t.source || s.source || '网易云') : '网易云';
   const lines = s.lyrics || [];
   const isCredit = (w) => /^(词|曲|作词|作曲|编曲|制作|制作人|演唱|原唱|吉他|贝斯|鼓|弦乐|和声|录音|混音|母带|统筹|监制|出品|OP|SP|Lyricist|Composer|Arranger)\s*[:：]/i.test(String(w || '').trim());
   let idx = s.lyricIndex >= 0 ? s.lyricIndex : 0;
@@ -4163,7 +4272,7 @@ function buildLiveStagePassMeta(themeId = activeCrewChar) {
     headerLeft: 'Vane Audio',
     watermark: 'VANE',
     strapWord: 'VANE AUDIO',
-    statusLine: `${s.playing ? 'ON AIR' : 'STANDBY'} · ${bftLabel.toUpperCase()}`,
+    statusLine: `${s.playing ? 'ON AIR' : 'STANDBY'} · ${bftLabel}`,
     serial: preset.serial,
     themeColor: preset.themeColor,
     accentColor: preset.accentColor,
@@ -4171,18 +4280,18 @@ function buildLiveStagePassMeta(themeId = activeCrewChar) {
     progress,
     tagPill: `+ ${shortQuality}`,
     badge: shortQuality,
-    title: t?.name || 'Nothing on the air',
-    artist: [t?.artist, t?.album].filter(Boolean).join(' · ') || '左右甩动切歌 · 下拉播放 · 轻点翻面',
+    title: t?.name || '选一首歌开始吧',
+    artist: [t?.artist, t?.album].filter(Boolean).join(' · ') || '左右甩切歌 · 下拉播停 · 轻点翻面',
     sloganEn: 'Angle carries time.',
     sloganZh: [t?.name, t?.artist].filter(Boolean).join(' · ') || 'VPlayer · Vane Studio',
     lyric: mainLine,
     tlyric: subLine,
     lyricsLines: surrounding,
     tags: [
-      bftLabel.toUpperCase(),
-      String(t?.source || s.source || '163').toUpperCase(),
-      `QUEUE ${(s.tracks || []).length}`,
-      `FAV ${(s.favorites || []).length}`,
+      bftLabel,
+      srcName,
+      `队列 ${(s.tracks || []).length}`,
+      `收藏 ${(s.favorites || []).length}`,
     ],
     footerTag: 'ANGLE CARRIES TIME',
     serialLine: `VANE AUDIO PASS · ${preset.serial}`,
@@ -5545,9 +5654,13 @@ function bindEvents() {
       el.myRequests.hidden = true;
       if (el.probeSourcesBtn) el.probeSourcesBtn.hidden = siteRequiresAuth;
       if (el.sourceManageFold) el.sourceManageFold.hidden = siteRequiresAuth;
+      if (el.lxTestBtn) el.lxTestBtn.hidden = siteRequiresAuth;
+      if ($('sourceHealthBar')) $('sourceHealthBar').hidden = siteRequiresAuth;
+      if (el.lxTestResult) el.lxTestResult.hidden = siteRequiresAuth;
       if (claimCard) claimCard.hidden = false;
       if (roleBadge) roleBadge.textContent = '';
       paintSourceHealth();
+      syncPwaManifestLink();
       return;
     }
     el.memberJoin.hidden = true;
@@ -5562,7 +5675,12 @@ function bindEvents() {
     el.libraryMaintFold.hidden = !me.isOwner;
     if (el.probeSourcesBtn) el.probeSourcesBtn.hidden = !me.isOwner;
     if (el.sourceManageFold) el.sourceManageFold.hidden = !me.isOwner;
+    const hideOps = siteRequiresAuth && !me.isOwner;
+    if (el.lxTestBtn) el.lxTestBtn.hidden = hideOps;
+    if ($('sourceHealthBar')) $('sourceHealthBar').hidden = hideOps;
+    if (el.lxTestResult) el.lxTestResult.hidden = hideOps;
     paintFavSyncState();
+    syncPwaManifestLink();
     flushFav().catch(() => {});
     paintSourceHealth();
     if (me.isOwner) {
@@ -6032,6 +6150,7 @@ function bindEvents() {
     gateShownForAuth = false;
     try { sessionStorage.removeItem('vane.pendingInvite'); } catch {}
     cleanInviteLocation();
+    syncPwaManifestLink();
     const docEl = document.documentElement;
     if (docEl) {
       delete docEl.dataset.preGate;
@@ -6064,25 +6183,31 @@ function bindEvents() {
       engine.playIndex(store.get().index, { autoplay: false }).catch(() => {});
     }
     if (isOwner) {
-      toast(member?.existing ? '已恢复 Owner' : '已认领 Owner');
+      toast(member?.existing ? '已恢复站长身份' : '已解锁站长管理');
     } else if (!fromGate) {
       toast(member?.recovered ? `欢迎回来，${member.name}` : `欢迎，${member?.name || '成员'}`);
     } else {
-      toast(member?.recovered ? `欢迎回来，${member.name}` : `已佩牌入场，${member?.name || '成员'}`);
+      toast(member?.recovered ? `欢迎回来，${member.name}` : `欢迎，${member?.name || '朋友'}`);
     }
+    maybeShowIosInstallHint();
   }
 
   el.gateJoinBtn.addEventListener('click', async () => {
     const code = el.gateCode.value.trim().toUpperCase();
-    if (!code) { el.gateStatus.textContent = '请输入邀请码或个人找回码'; return; }
+    if (!code) { el.gateStatus.textContent = '请先填邀请码'; return; }
     el.gateJoinBtn.disabled = true;
-    el.gateStatus.textContent = '加入中…';
+    el.gateStatus.textContent = '正在核验…';
     try {
       const member = await api.joinWithInvite(code, el.gateName.value.trim(), el.gatePasskey?.value?.trim() || '');
-      el.gateStatus.textContent = '验证通过，正在加载乐库…';
+      el.gateStatus.textContent = '验证通过，正在进入…';
       await completeAuthSession(member, { isOwner: false, fromGate: true });
     } catch (err) {
       el.gateStatus.textContent = err.message;
+      const moreFold = $('gateMoreFold');
+      if (moreFold && /暗号|口令|找回/.test(err?.message || '')) {
+        moreFold.open = true;
+        el.gatePasskey?.focus?.();
+      }
     } finally {
       el.gateJoinBtn.disabled = false;
     }
@@ -6243,6 +6368,8 @@ function bindEvents() {
     gateShownForAuth = false;
     cloudTracks = [];
     store.set({ libraryIds: new Set() });
+    syncPwaManifestLink();
+    setIosInstallUrlActive(false);
     if (store.get().playing) {
       try { engine.element()?.pause(); } catch {}
     }
@@ -7403,7 +7530,7 @@ function bindEvents() {
     if (!btn) return;
     const next = btn.dataset.resolver;
     store.set({ resolver: next, playbackError: '' });
-    toast(next === 'lx' ? '已切到备用源（搜索/播放/下载/入库全走备用源）' : '主源优先，失败时自动回退备用源');
+    toast(next === 'lx' ? '已切到备用专线（听歌、搜歌走备选线路）' : '已设为智能自动选线');
   });
 
 
@@ -7890,7 +8017,7 @@ async function boot() {
   // draws the real active track + cover rather than "Nothing on the air".
   setMainStageMode(mainStageMode);
 
-  const APP_BUILD_VER = 'V176';
+  const APP_BUILD_VER = 'V177';
   const verBadgeEarly = document.querySelector('#settingsScrim .vr');
   if (verBadgeEarly) {
     verBadgeEarly.textContent = `VANE · ${APP_BUILD_VER}`;
@@ -7971,6 +8098,10 @@ async function boot() {
     }
     el.loginGate.hidden = !mustGate;
     syncMainStageLanyardActivity();
+    if (h.signedIn) {
+      syncPwaManifestLink();
+      maybeShowIosInstallHint();
+    }
     if (!mustGate && /^(?:\/(?:REC-)?[A-Za-z0-9]{4}-[A-Za-z0-9]{4})\/?$/.test(location.pathname)) {
       try { history.replaceState(null, '', '/'); } catch {}
     }
@@ -8085,7 +8216,7 @@ async function boot() {
       if (ctrlUrl.includes(`v=${APP_BUILD_VER.toLowerCase()}`)) return;
       markUpdateReady();
     });
-    navigator.serviceWorker.register('/sw.js?v=v176', { updateViaCache: 'none' }).then((reg) => {
+    navigator.serviceWorker.register('/sw.js?v=v177', { updateViaCache: 'none' }).then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
   }

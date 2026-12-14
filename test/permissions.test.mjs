@@ -1953,6 +1953,49 @@ await test("v176 regressions: sw.js never requests /index.html and never serves 
   assert.equal(navRes.redirected, false, "navigation response must have redirected === false so Chrome never throws ERR_FAILED");
 });
 
+await test("v177 regressions: personalized /api/manifest handoff, mt param extraction in boot-ios.js, minimalist 2-field gate, and friendly main-stage copy", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const { onRequest } = await import("../functions/api/[[path]].js");
+  const st = freshState();
+  const env = makeEnv(st);
+
+  // Authenticated manifest embeds start_url with mt=<token> and marks response private, no-store
+  const authManRes = await onRequest({
+    request: new Request("https://vane4.cc.cd/api/manifest?token=member-token"),
+    env,
+    params: { path: ["manifest"] },
+    waitUntil: () => {},
+  });
+  assert.equal(authManRes.status, 200);
+  assert.equal(authManRes.headers.get("cache-control"), "private, no-store");
+  const authMan = await authManRes.json();
+  assert.equal(authMan.start_url, "/?source=pwa&mt=member-token");
+
+  // Anonymous/invalid manifest degrades cleanly to default /?source=pwa without 401
+  const anonManRes = await onRequest({
+    request: new Request("https://vane4.cc.cd/api/manifest?token=bad-token"),
+    env,
+    params: { path: ["manifest"] },
+    waitUntil: () => {},
+  });
+  assert.equal(anonManRes.status, 200);
+  const anonMan = await anonManRes.json();
+  assert.equal(anonMan.start_url, "/?source=pwa");
+
+  const bootJs = await readFile("public/src/boot-ios.js", "utf8");
+  const indexHtml = await readFile("public/index.html", "utf8");
+  const mainJs = await readFile("public/src/main.js", "utf8");
+  assert.match(bootJs, /vane\.memberToken/);
+  assert.match(bootJs, /install_pass/);
+  assert.match(bootJs, /\{4,256\}/);
+  assert.match(indexHtml, /id="appManifest"/);
+  assert.match(indexHtml, /<details class="gate__more" id="gateMoreFold">/);
+  assert.ok(!/<details class="gate__more"[^>]*\bopen\b/.test(indexHtml), "#gateMoreFold must ship collapsed");
+  assert.match(mainJs, /function friendlyQualityBadge/);
+  assert.match(mainJs, /function friendlyPlaybackError/);
+  assert.match(mainJs, /function syncPwaManifestLink/);
+});
+
 /* --------------------------------- report --------------------------------- */
 
 let failed = 0;

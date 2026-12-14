@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN" data-pass-skin="true" data-stage-mode="lanyard" data-app-version="v176">
+<html lang="zh-CN" data-pass-skin="true" data-stage-mode="lanyard" data-app-version="v177">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
@@ -14,12 +14,12 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Vane">
 <meta name="format-detection" content="telephone=no">
-<link rel="manifest" href="/manifest.webmanifest">
+<link rel="manifest" id="appManifest" href="/manifest.webmanifest">
 <link rel="icon" href="/img/vane.svg" type="image/svg+xml">
 <link rel="icon" href="/img/vane-192.png" sizes="192x192" type="image/png">
 <link rel="apple-touch-icon" href="/img/vane-180.png">
-<script src="/src/boot-ios.js?v=v176"></script>
-<link rel="stylesheet" href="/styles/vane.css?v=v176">
+<script src="/src/boot-ios.js?v=v177"></script>
+<link rel="stylesheet" href="/styles/vane.css?v=v177">
 <link rel="preconnect" href="https://p1.music.126.net" crossorigin>
 </head>
 <body>
@@ -64,23 +64,27 @@
         </div>
         <span class="gate__pill">+ CREW PASS · 成员通行</span>
       </div>
-      <div class="gate__brand"><span>通行铭牌核验</span></div>
-      <p class="gate__hint">这是一个私有音乐站点：请凭邀请码与昵称佩牌入场；换设备或添加到主屏幕后，可使用「个人找回码」或原邀请码安全重入。</p>
+      <div class="gate__brand"><span>欢迎来听歌</span></div>
+      <p class="gate__hint">输入站长发你的邀请码和昵称就能开始听</p>
       <div class="gate__ticket-box">
         <div class="gate__field">
-          <input id="gateCode" placeholder="邀请码 / 个人找回码" autocomplete="off" autocapitalize="characters" spellcheck="false" style="text-transform:uppercase">
-          <input id="gateName" placeholder="昵称" autocomplete="nickname">
+          <input id="gateCode" placeholder="邀请码" autocomplete="off" autocapitalize="characters" spellcheck="false" style="text-transform:uppercase">
+          <input id="gateName" placeholder="怎么称呼你" autocomplete="nickname">
         </div>
-        <div class="gate__pin-row">
-          <input id="gatePasskey" type="password" placeholder="重入暗号（选填 · 多人码建议设置防撞名）" autocomplete="off">
-        </div>
-        <button class="btn btn--brass gate__btn" id="gateJoinBtn">核验并佩牌入场</button>
+        <button class="btn btn--brass gate__btn" id="gateJoinBtn">立即进入</button>
         <p class="gate__status" id="gateStatus"></p>
       </div>
+      <details class="gate__more" id="gateMoreFold">
+        <summary>设口令防重名 / 老成员找回</summary>
+        <p class="gate__more-note">之前用过的话，上面填原昵称或 REC- 找回码就能直接重登；多人同码可设一个小口令。</p>
+        <div class="gate__pin-row">
+          <input id="gatePasskey" type="password" placeholder="可选：重入口令（防重名）" autocomplete="off">
+        </div>
+      </details>
       <details class="gate__owner">
-        <summary>我是 Owner · 站长认领</summary>
+        <summary>我是站长 · 认领站点</summary>
         <div class="gate__field" style="margin-top:8px">
-          <input id="gateSecret" type="password" placeholder="OWNER_SECRET">
+          <input id="gateSecret" type="password" placeholder="输入 OWNER_SECRET">
           <button class="btn" id="gateClaimBtn">认领</button>
         </div>
       </details>
@@ -234,7 +238,7 @@
       </svg>
       <span class="mark__word">VANE</span>
     </div>
-    <button type="button" class="pill gauge" id="stationRead" title="点击定位队列中的当前曲目">no signal</button>
+    <button type="button" class="pill gauge" id="stationRead" title="点击定位队列中的当前曲目">等待选曲</button>
     <button class="iconbtn iconbtn--dot ib" id="settingsBtn" aria-label="设置">
       <svg viewBox="0 0 24 24"><use href="#i-gear"/></svg>
       <span class="dot" id="libraryDot" hidden></span>
@@ -350,8 +354,8 @@
       </div>
 
       <div class="readout info">
-        <h1 class="readout__title" id="trackTitle">Nothing on the air</h1>
-        <p class="readout__artist sub" id="trackArtist">Load a playlist or search to begin</p>
+        <h1 class="readout__title" id="trackTitle">选一首歌开始吧</h1>
+        <p class="readout__artist sub" id="trackArtist">点下方搜索或榜单挑喜欢的歌</p>
         <p class="readout__fault" id="trackFault" hidden role="status"></p>
 
         <button type="button" class="ticker ly" id="lyricTicker" hidden aria-label="Open lyrics">
@@ -363,10 +367,10 @@
           <button type="button" class="chip chip--brass chip--toggle q" id="qualityChip"
                   aria-haspopup="listbox" aria-expanded="false" title="点一下换音质">
             <span class="beaufort bars" id="beaufort" aria-hidden="true"></span>
-            <span id="qualityText">FLAC</span>
+            <span id="qualityText">自动</span>
           </button>
           <i class="bd__sep" aria-hidden="true"></i>
-          <span class="chip chip--wind s" id="sourceChip">NETEASE</span>
+          <span class="chip chip--wind s" id="sourceChip">网易云</span>
           <i class="bd__sep" aria-hidden="true"></i>
           <button type="button" class="chip chip--icon ib" id="nowFavBtn"
                   aria-label="收藏当前歌曲" aria-pressed="false" title="收藏或取消收藏当前歌曲">
@@ -665,8 +669,8 @@
         <div class="grp">
           <button class="si si--inline" type="button" id="installBtn" style="width:100%;text-align:left">
             <div class="si__meta">
-              <span class="si__title opt__name">添加到主屏幕</span>
-              <span class="si__sub">全屏运行 · 锁屏可控 · 离线可用</span>
+              <span class="si__title opt__name">安装到手机桌面</span>
+              <span class="si__sub">打开免重输邀请码 · 息屏连播更稳</span>
             </div>
             <span style="color:var(--brass);flex:none"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#i-plus"/></svg></span>
           </button>
@@ -674,19 +678,19 @@
       </div>
 
       <div class="set-group" id="resolverRow">
-        <div class="gh">播放与听感</div>
+        <div class="gh">听歌线路</div>
         <div class="grp">
           <div class="si">
             <div class="sn">
               <div class="si__meta">
-                <span class="si__title">音源解析通道</span>
-                <span class="si__sub">主源失败自动切换；备用源支持全链路免 Key 解析</span>
+                <span class="si__title">播放线路偏好</span>
+                <span class="si__sub">当前线路拥堵时会自动切到备选线路</span>
               </div>
               <button class="sbtn" id="lxTestBtn" type="button">全链路验真</button>
             </div>
-            <div class="srcpick sg" id="resolverPick" role="group" aria-label="解析源">
-              <button data-resolver="auto" aria-pressed="true">主源优先</button>
-              <button data-resolver="lx" aria-pressed="false">备用源</button>
+            <div class="srcpick sg" id="resolverPick" role="group" aria-label="播放线路">
+              <button data-resolver="auto" aria-pressed="true">智能自动</button>
+              <button data-resolver="lx" aria-pressed="false">备用专线</button>
             </div>
             <div class="source-ha-bar" id="sourceHealthBar">
               <span class="source-ha-summary num" id="sourceHealthSummary">正在同步全站节点健康排行…</span>
@@ -826,12 +830,12 @@
 
             <div id="memberJoin">
               <div class="jr jr--inline">
-                <input id="inviteCodeInput" placeholder="邀请码 / 个人找回码" autocomplete="off" autocapitalize="characters" spellcheck="false" style="text-transform:uppercase">
-                <input id="memberNameInput" placeholder="昵称" autocomplete="nickname">
-                <button class="cp go jr__btn" id="joinBtn">加入</button>
+                <input id="inviteCodeInput" placeholder="邀请码 / 找回码" autocomplete="off" autocapitalize="characters" spellcheck="false" style="text-transform:uppercase">
+                <input id="memberNameInput" placeholder="怎么称呼你" autocomplete="nickname">
+                <button class="cp go jr__btn" id="joinBtn">进入</button>
               </div>
               <div class="jr jr--inline" style="margin-top:6px">
-                <input id="memberPasskeyInput" type="password" placeholder="重入暗号（选填 · 多人码建议设置）" autocomplete="off">
+                <input id="memberPasskeyInput" type="password" placeholder="口令（选填 · 防重名）" autocomplete="off">
               </div>
               <p class="sd opt__note num" id="joinStatus"></p>
             </div>
@@ -871,10 +875,10 @@
 
           <div class="si si--inline" id="libraryRow" hidden>
             <div class="si__meta">
-              <span class="si__title">共享云端音频库 <span class="num" id="libraryNewCount"></span></span>
+              <span class="si__title">站内共享歌库 <span class="num" id="libraryNewCount"></span></span>
               <span class="si__sub num" id="libraryUsage"></span>
             </div>
-            <button class="cp go" id="libraryRestoreBtn" title="把云端曲库里有音频的歌加进收藏">曲库→收藏</button>
+            <button class="cp go" id="libraryRestoreBtn" title="把站内共享的歌曲收到我的收藏">收进收藏</button>
           </div>
 
           <div class="si si--inline" id="memberPassRow">
@@ -1207,8 +1211,8 @@
 </div>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-<div class="hint" id="iosInstallHint">在 Safari 点底部的「分享」，选「添加到主屏幕」，之后从桌面图标打开即可全屏使用。<button type="button" id="iosInstallHintClose">知道了</button></div>
+<div class="hint" id="iosInstallHint"><span id="iosInstallHintText">点底部「分享」→「添加到主屏幕」，仅限本人设备免重登。</span><button type="button" id="iosInstallHintClose">知道了</button></div>
 
-<script type="module" src="/src/main.js?v=v176"></script>
+<script type="module" src="/src/main.js?v=v177"></script>
 </body>
 </html>

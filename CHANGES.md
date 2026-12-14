@@ -1,3 +1,17 @@
+# v177 · 亲友零门槛改版：极简双框入场、主屏幕免重登接力 & 主舞台文案白话化
+
+1. **添加主屏幕（PWA）免重登接力（`functions/api/[[path]].js`、`public/src/boot-ios.js`、`public/src/main.js`）**：
+   - 新增 `GET /api/manifest` 私有无缓存清单路由（`Cache-Control: private, no-store`），在成员登录后动态更新 `<link rel="manifest" id="appManifest">`，将 `start_url` 绑定为 `/?source=pwa&mt=<token>`；iOS 非独立模式下开启安装提示时同步临时接力地址并在关闭提示后立即清理。
+   - `boot-ios.js` 在 `<head>` 首帧绘制前同步提取 `mt` / `install_pass` 写入桌面 PWA 的独立 `localStorage` 并用 `history.replaceState` 清空地址栏参数，彻底避免从 Safari 添加到主屏幕后再次要求填邀请码。
+   - 识别微信/QQ 内置浏览器，仅呈现一行轻量化顶部/底部引导（提示用系统默认浏览器打开）；首次主屏幕安装横幅改为入站后触发，不遮挡登录卡片。
+2. **极简登录核验铭牌（`public/index.html`、`public/styles/vane.css`、`public/src/main.js`）**：
+   - `#loginGate` 主区域精简为「邀请码 + 怎么称呼你」2 个输入框与「立即进入」大按钮（完整保留 9 色铭牌调色盘与 3D 挂绳视觉）；将重入口令与老成员找回说明折叠进默认闭合的 `#gateMoreFold`，并在验证报错提示口令/找回时自动展开并聚焦口令框。
+3. **主界面徽章与报错口语化（技术细节收进站长管理）**：
+   - 新增 `friendlyQualityBadge()` 与 `friendlyPlaybackError()`：主舞台音质条、来源芯片（`网易云 / QQ / 酷狗`）、3D 铭牌卡片状态及海图签统一显示「高清 · 在线专线 / 共享曲库 / 已离线」等人话标识；播放失败统一翻译为「这首歌当前线路有点堵（点这里换线试试）」。
+   - 私密站点普通成员设置页隐藏 `全链路验真` 与节点排行条（保留简明的「智能自动 / 备用专线」选择）；真实节点名称、延迟测活与云端库维护完整保留供站长使用。
+
+---
+
 # v176 · 修复 Cloudflare Pages Pretty URLs 下 Service Worker 触发 `ERR_FAILED` 无法访问问题
 
 1. **定位并根治 `v175` 上线后首页触发 Chrome/Safari `ERR_FAILED` 的故障（`public/sw.js`）**：

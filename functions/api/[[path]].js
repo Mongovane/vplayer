@@ -3707,7 +3707,7 @@ export async function onRequest(context) {
   }
 
   try {
-    const OPEN_ROUTES = new Set(['health', 'members', 'image']);
+    const OPEN_ROUTES = new Set(['health', 'members', 'image', 'manifest']);
     const needsAuth = membersReady(env) && !OPEN_ROUTES.has(route);
     if (needsAuth) {
       const anyMember = await env.DB.prepare('SELECT 1 FROM members LIMIT 1').first().catch(() => null);
@@ -3768,6 +3768,49 @@ export async function onRequest(context) {
 
     if (route === 'stream') return await relayAudio(request, q.get('url'));
     if (route === 'image') return await relayImage({ waitUntil: (p) => waitUntil(p), request }, q.get('url'));
+    if (route === 'manifest') {
+      let member = null;
+      if (membersReady(env)) {
+        member = await memberFromRequest(env, request).catch(() => null);
+      }
+      const startUrl = member?.token
+        ? `/?source=pwa&mt=${encodeURIComponent(member.token)}`
+        : '/?source=pwa';
+      const manifest = {
+        id: '/',
+        name: 'VPlayer · Vane',
+        short_name: 'Vane',
+        description: 'A weather-vane instrument panel for music. Angle carries time.',
+        lang: 'zh-CN',
+        dir: 'ltr',
+        start_url: startUrl,
+        scope: '/',
+        display: 'standalone',
+        display_override: ['standalone', 'minimal-ui'],
+        orientation: 'any',
+        background_color: '#f8f3f4',
+        theme_color: '#f8f3f4',
+        categories: ['music', 'entertainment'],
+        icons: [
+          { src: '/img/vane.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
+          { src: '/img/vane-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+          { src: '/img/vane-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+          { src: '/img/vane-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+        ],
+        shortcuts: [
+          { name: '搜索', short_name: '搜索', url: '/?view=search', icons: [{ src: '/img/vane-192.png', sizes: '192x192' }] },
+          { name: '队列', short_name: '队列', url: '/?view=queue', icons: [{ src: '/img/vane-192.png', sizes: '192x192' }] },
+        ],
+      };
+      return new Response(JSON.stringify(manifest), {
+        status: 200,
+        headers: {
+          'content-type': 'application/manifest+json; charset=utf-8',
+          'cache-control': 'private, no-store',
+          vary: 'Authorization, Cookie',
+        },
+      });
+    }
 
     // Multi-user HA node telemetry, manual probing, and custom hot-swappable backup nodes (Owner-managed).
     if (route === 'sources') {
