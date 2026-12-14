@@ -843,6 +843,8 @@ export async function playIndex(index, { autoplay = true, fromSkip = false, from
   if (autoplay) unlockAnalyserContext();
 
   pausedAt = 0;
+  currentRotateCount = 0;
+  currentUrlResolvedAt = 0;
   if (!fromAutoAdvance) {
     advancing = false;
     lastAutoAdvanceAt = 0;
@@ -946,8 +948,17 @@ export async function playIndex(index, { autoplay = true, fromSkip = false, from
   publishSession(prelimTrack, { playing: autoplay });
 
   // ---- The slow path ----------------------------------------------------
+  let slowHintTimer = 0;
   if (!resolved) {
+    if (autoplay) {
+      slowHintTimer = setTimeout(() => {
+        if (current() && wantPlay && store.get().loading) {
+          store.set({ levelLabel: '测速寻源中…' });
+        }
+      }, 1200);
+    }
     resolved = await resolveTrack(track, s, controller.signal).catch((err) => {
+      clearTimeout(slowHintTimer);
       if (err.name === 'AbortError' || !current()) return null;
       wantPlay = false;
       if (silentBlobUrl && audio.src === silentBlobUrl) {
@@ -960,6 +971,7 @@ export async function playIndex(index, { autoplay = true, fromSkip = false, from
       });
       throw err;
     });
+    clearTimeout(slowHintTimer);
     if (!resolved || !current()) return;
   }
 
@@ -1014,6 +1026,7 @@ export async function playIndex(index, { autoplay = true, fromSkip = false, from
   if (!preresolved) {
     pausedAt = 0;
     currentUrl = api.withToken(resolved.url);
+    currentUrlResolvedAt = Date.now();
     warmPut(track.id, { ...resolved, id: track.id, url: currentUrl });
     audio.src = currentUrl;
     try { audio.currentTime = 0; } catch {}
@@ -1021,6 +1034,8 @@ export async function playIndex(index, { autoplay = true, fromSkip = false, from
       startPromise = audio.play();
       if (startPromise) startPromise.catch(() => {});
     }
+  } else {
+    currentUrlResolvedAt = Date.now();
   }
 
   if (autoplay && current()) {
@@ -1244,6 +1259,7 @@ async function recoverBadSource(index, track, expectedToken = token) {
     if (!resolved?.url) throw new Error('no url');
     if (expectedToken !== token || store.get().index !== index || !wantPlay) return;
     currentUrl = api.withToken(resolved.url);
+    currentUrlResolvedAt = Date.now();
     warmPut(track.id, { ...resolved, id: track.id, url: currentUrl });
     audio.src = currentUrl;
     store.set({
@@ -1272,6 +1288,73 @@ async function recoverBadSource(index, track, expectedToken = token) {
   }
 }
 
+/**
+ * Explicitly rotate to an alternate healthy backup node for the current track
+ * while preserving the user's current playhead position.
+ */
+export async function retryCurrentAlternate() {
+  const s = store.get();
+  const track = s.track || s.tracks[s.index];
+  if (!track?.id) return;
+  const resumeAt = Math.max(pausedAt, Number(s.elapsed) || 0);
+  const mine = ++token;
+  controller?.abort();
+  controller = new AbortController();
+  wantPlay = true;
+  autoSkipAllowed = false;
+  brokenRun = 0;
+  currentRotateCount += 1;
+  clearStartWatchdog();
+  unlockAnalyserContext();
+
+  const key = String(track.id);
+  warmDrop(key);
+  badSourceRetried.delete(key);
+  fallbackTried.delete(key);
+  lowQualityRetryFor.delete(key);
+
+  if (IS_REAL_AUDIO && !audioUnlocked) {
+    const bridgeSil = getSilentBlobUrl(track.duration || 240);
+    if (bridgeSil) {
+      audioUnlocked = true;
+      audio.src = bridgeSil;
+      const bp = audio.play();
+      if (bp) bp.catch(() => {});
+    }
+  }
+  store.set({ loading: true, playbackError: '', levelLabel: '切换备用源…' });
+  try {
+    const alt = await api.song(track.id, s.quality, controller.signal, 'lx', currentRotateCount, {
+      name: track.name,
+      artist: track.artist,
+      duration: Number(track.duration) || 0,
+      fresh: true,
+    });
+    if (!alt?.url || mine !== token || !wantPlay) return;
+    currentUrl = api.withToken(alt.url);
+    currentUrlResolvedAt = Date.now();
+    pausedAt = resumeAt > 1 ? resumeAt : 0;
+    warmPut(track.id, { ...alt, id: track.id, url: currentUrl });
+    audio.src = currentUrl;
+    store.set({
+      loading: false,
+      playbackError: '',
+      levelLabel: alt.levelLabel || '备用源',
+    });
+    armStartWatchdog(s.index, track, mine);
+    await audio.play();
+  } catch (err) {
+    if (mine !== token) return;
+    clearStartWatchdog();
+    wantPlay = false;
+    store.set({
+      loading: false,
+      playing: false,
+      playbackError: err?.message || '所有备用源均暂不可用，请稍后重试',
+    });
+  }
+}
+
 /* --------------------------------- transport ------------------------------- */
 
 export async function toggle() {
@@ -1292,7 +1375,41 @@ export async function toggle() {
 
     const mark = pausedAt;
 
-    if (!audio.src || audio.error) {
+    const isExternalStale =
+      Boolean(currentUrl) &&
+      !String(currentUrl).startsWith('blob:') &&
+      !String(currentUrl).includes('/api/library/audio/') &&
+      currentUrlResolvedAt > 0 &&
+      Date.now() - currentUrlResolvedAt > 12 * 60 * 1000;
+
+    if (!audio.src || audio.error || isExternalStale) {
+      if (isExternalStale && IS_REAL_AUDIO && !audioUnlocked) {
+        const bridgeSil = getSilentBlobUrl(s.track.duration || 240);
+        if (bridgeSil) {
+          audioUnlocked = true;
+          audio.src = bridgeSil;
+          const bp = audio.play();
+          if (bp) bp.catch(() => {});
+        }
+      }
+      if (isExternalStale) {
+        try {
+          const refreshed = await resolveTrack(s.track, store.get(), controller?.signal, { fresh: true });
+          if (refreshed?.url && wantPlay) {
+            currentUrl = api.withToken(refreshed.url);
+            currentUrlResolvedAt = Date.now();
+            pausedAt = mark;
+            warmPut(s.track.id, { ...refreshed, id: s.track.id, url: currentUrl });
+            audio.src = currentUrl;
+            store.set({ levelLabel: refreshed.levelLabel || store.get().levelLabel, playbackError: '' });
+            await audio.play();
+            if (mark > 1 && Math.abs(audio.currentTime - mark) > 1.5) seek(mark);
+            return;
+          }
+        } catch {
+          /* fall through to playIndex */
+        }
+      }
       await playIndex(s.index >= 0 ? s.index : 0);
       if (mark > 1) seek(mark);
       return;
@@ -1393,8 +1510,10 @@ function warmIds() {
 }
 
 let warmAbort = null;
-/** The url the element is playing, and whether it has been warmed. */
+/** The url the element is playing, when it was resolved, and rotation index. */
 let currentUrl = '';
+let currentUrlResolvedAt = 0;
+let currentRotateCount = 0;
 /** Where playback was paused, so a reloaded element can be put back. */
 let pausedAt = 0;
 
@@ -1675,6 +1794,7 @@ async function recoverViaFallback(expectedToken = token) {
     const alt = await api.song(track.id, s.quality, controller?.signal, 'lx', undefined, { name: track.name, artist: track.artist });
     if (!alt?.url || expectedToken !== token || !wantPlay) return false;
     currentUrl = api.withToken(alt.url);
+    currentUrlResolvedAt = Date.now();
     audio.src = currentUrl;
     store.set({ levelLabel: alt.levelLabel || '备用源', playbackError: '' });
     await audio.play();

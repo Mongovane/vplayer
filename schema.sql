@@ -256,6 +256,49 @@ VALUES ('track-requests', 1767225600000);
 INSERT OR IGNORE INTO schema_migrations (step, applied_at)
 VALUES ('lyric-cache', 1767225600000);
 
+-- ----------------------------------------------------------------------------
+-- 4 · 高可用节点健康矩阵、自定义备用源与成员找回凭据
+-- ----------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS source_health (
+  name             TEXT PRIMARY KEY,
+  score            REAL NOT NULL DEFAULT 100,
+  ewma_ms          REAL NOT NULL DEFAULT 800,
+  success_count    INTEGER NOT NULL DEFAULT 0,
+  fail_count       INTEGER NOT NULL DEFAULT 0,
+  consecutive_fail INTEGER NOT NULL DEFAULT 0,
+  cooldown_until   INTEGER NOT NULL DEFAULT 0,
+  last_ok_at       INTEGER NOT NULL DEFAULT 0,
+  last_probe_at    INTEGER NOT NULL DEFAULT 0,
+  last_error       TEXT NOT NULL DEFAULT '',
+  disabled         INTEGER NOT NULL DEFAULT 0,
+  updated_at       INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS custom_sources (
+  name       TEXT PRIMARY KEY,
+  base       TEXT NOT NULL,
+  api_key    TEXT NOT NULL DEFAULT '',
+  style      TEXT NOT NULL DEFAULT 'path',
+  platforms  TEXT NOT NULL DEFAULT 'wy,tx,kg',
+  priority   INTEGER NOT NULL DEFAULT 100,
+  enabled    INTEGER NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS member_recovery (
+  member_id     TEXT PRIMARY KEY,
+  pin_hash      TEXT NOT NULL DEFAULT '',
+  recovery_code TEXT NOT NULL DEFAULT '',
+  updated_at    INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_member_recovery_code
+  ON member_recovery (recovery_code);
+
+INSERT OR IGNORE INTO schema_migrations (step, applied_at)
+VALUES ('ha-sources-and-recovery', 1767225600000);
+
 
 -- ----------------------------------------------------------------------------
 -- 加列的写法(模板,当前没有需要加的列)
@@ -295,5 +338,7 @@ SELECT
   (SELECT COUNT(*) FROM member_favorites)                               AS favorites,
   (SELECT COUNT(*) FROM track_requests)                                 AS requests,
   (SELECT COUNT(*) FROM lyric_cache)                                    AS lyrics,
+  (SELECT COUNT(*) FROM source_health)                                  AS source_nodes,
+  (SELECT COUNT(*) FROM custom_sources)                                 AS custom_sources,
   (SELECT COUNT(*) FROM tracks WHERE substr(id, 1, 4) = '163_')          AS leftover_tracks,
   (SELECT COUNT(*) FROM member_favorites WHERE substr(id, 1, 4) = '163_') AS leftover_favs;

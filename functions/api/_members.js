@@ -31,12 +31,70 @@ function randToken(bytes = 24) {
 }
 
 /** A short, human-typeable invite code: 4-4 uppercase alphanumerics. */
-function randCode() {
+function randCode(prefix = '') {
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no ambiguous chars
   const buf = new Uint8Array(8);
   crypto.getRandomValues(buf);
   const chars = [...buf].map((b) => alphabet[b % alphabet.length]);
-  return `${chars.slice(0, 4).join('')}-${chars.slice(4).join('')}`;
+  return `${prefix}${chars.slice(0, 4).join('')}-${chars.slice(4).join('')}`;
+}
+
+async function sha256Hex(text) {
+  const data = new TextEncoder().encode(String(text || ''));
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+let recoveryTableReady = false;
+async function ensureRecoveryTable(env) {
+  if (!membersReady(env) || recoveryTableReady) return;
+  try {
+    await env.DB.prepare(
+      `CREATE TABLE IF NOT EXISTS member_recovery (
+         member_id     TEXT PRIMARY KEY,
+         pin_hash      TEXT NOT NULL DEFAULT '',
+         recovery_code TEXT NOT NULL DEFAULT '',
+         updated_at    INTEGER NOT NULL
+       )`
+    ).run();
+    recoveryTableReady = true;
+  } catch {
+    /* ignore in unit mocks or read-only replicas */
+  }
+}
+
+async function getMemberRecoveryRow(env, memberId) {
+  if (!membersReady(env)) return null;
+  await ensureRecoveryTable(env);
+  return env.DB.prepare('SELECT * FROM member_recovery WHERE member_id = ?')
+    .bind(String(memberId))
+    .first()
+    .catch(() => null);
+}
+
+async function ensureRecoveryForMember(env, memberId, { passkey = undefined, rotateCode = false } = {}) {
+  if (!membersReady(env)) return { recoveryCode: '', hasPin: false };
+  await ensureRecoveryTable(env);
+  const existing = await getMemberRecoveryRow(env, memberId);
+  const nextCode = rotateCode || !existing?.recovery_code ? randCode('REC-') : existing.recovery_code;
+  let nextPinHash = existing?.pin_hash || '';
+  if (passkey !== undefined) {
+    const cleanPin = String(passkey || '').trim().slice(0, 64);
+    nextPinHash = cleanPin ? await sha256Hex(`${memberId}:${cleanPin}`) : '';
+  }
+  const t = now();
+  await env.DB.prepare(
+    `INSERT INTO member_recovery (member_id, pin_hash, recovery_code, updated_at)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(member_id) DO UPDATE SET
+       pin_hash = excluded.pin_hash,
+       recovery_code = excluded.recovery_code,
+       updated_at = excluded.updated_at`
+  )
+    .bind(String(memberId), nextPinHash, nextCode, t)
+    .run()
+    .catch(() => {});
+  return { recoveryCode: nextCode, hasPin: Boolean(nextPinHash) };
 }
 
 /** Read the bearer token from Authorization: Bearer <t> or ?token=<t>. */
@@ -111,36 +169,124 @@ export async function createInvite(env, { label = '', maxUses = 1, expiresInDays
   return { code, label: cleanLabel, maxUses: cleanMaxUses, expiresAt };
 }
 
-/** Redeem an invite → creates a member (or recovers an existing member for the same invite+name). */
-export async function redeemInvite(env, code, name) {
+/** Redeem an invite or personal REC- recovery code → creates or safely recovers a member. */
+export async function redeemInvite(env, code, name, passkey = '') {
   if (!membersReady(env)) throw new Error('未配置数据库');
   const normCode = String(code || '').trim().toUpperCase();
-  if (!normCode) throw new Error('请输入邀请码');
+  if (!normCode) throw new Error('请输入邀请码或个人找回码');
   const rawName = String(name ?? '').trim();
   const cleanName = rawName.slice(0, 64) || 'Member';
+  const cleanPasskey = String(passkey ?? '').trim().slice(0, 64);
+
+  // 0. Personal capability recovery code (`REC-XXXX-XXXX`)
+  if (/^REC-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(normCode)) {
+    await ensureRecoveryTable(env);
+    const rec = await env.DB.prepare('SELECT * FROM member_recovery WHERE recovery_code = ?')
+      .bind(normCode)
+      .first()
+      .catch(() => null);
+    if (!rec?.member_id) throw new Error('个人找回码无效或已重置');
+    const member = await env.DB.prepare('SELECT * FROM members WHERE id = ? AND is_owner = 0')
+      .bind(rec.member_id)
+      .first()
+      .catch(() => null);
+    if (!member) throw new Error('个人找回码对应的成员已不存在');
+    await env.DB.prepare('UPDATE members SET last_seen = ? WHERE id = ?')
+      .bind(now(), member.id)
+      .run()
+      .catch(() => {});
+    return {
+      id: member.id,
+      token: member.token,
+      name: member.name,
+      isOwner: false,
+      recovered: true,
+      recoveryCode: rec.recovery_code,
+    };
+  }
 
   const invite = await env.DB.prepare('SELECT * FROM invites WHERE code = ?').bind(normCode).first();
   if (!invite) throw new Error('邀请码无效');
   if (invite.expires_at && now() > invite.expires_at) throw new Error('邀请码已过期');
 
-  // Re-entry / multi-device recovery: if the visitor already joined with this exact
-  // invite code and enters the same nickname (e.g. Safari -> iOS PWA or revisit),
-  // restore their existing member token & favourites without burning another slot.
+  // Re-entry / multi-device recovery:
+  // - Single-use invites (`max_uses === 1`): recover on matching nickname (plus passkey if set).
+  // - Multi-use / unlimited invites (`max_uses !== 1`): NEVER let a newcomer hijack another member
+  //   solely by happening to type a common nickname (e.g. "小明"). Require matching passkey if set,
+  //   and otherwise prompt newcomers to pick a distinct nickname or recover with their personal REC- code.
   let boundMembers = [];
   if (rawName) {
     const existingRes = await env.DB.prepare(
       'SELECT * FROM members WHERE invite_code = ? AND is_owner = 0 ORDER BY created_at ASC'
     ).bind(invite.code).all().catch(() => ({ results: [] }));
     boundMembers = Array.isArray(existingRes?.results) ? existingRes.results : [];
-    const matched = boundMembers.find(
+    const sameNameMembers = boundMembers.filter(
       (m) => String(m?.name || '').trim().toLowerCase() === cleanName.toLowerCase()
     );
-    if (matched) {
-      await env.DB.prepare('UPDATE members SET last_seen = ? WHERE id = ?')
-        .bind(now(), matched.id)
-        .run()
-        .catch(() => {});
-      return { id: matched.id, token: matched.token, name: matched.name, isOwner: false, recovered: true };
+
+    if (sameNameMembers.length) {
+      if (invite.max_uses === 1) {
+        const matched = sameNameMembers[0];
+        const rec = await getMemberRecoveryRow(env, matched.id);
+        if (rec?.pin_hash) {
+          const suppliedHash = cleanPasskey ? await sha256Hex(`${matched.id}:${cleanPasskey}`) : '';
+          if (suppliedHash !== rec.pin_hash) {
+            throw new Error('该账号已设置重入暗号，请填写原暗号或使用个人找回码');
+          }
+        }
+        await env.DB.prepare('UPDATE members SET last_seen = ? WHERE id = ?')
+          .bind(now(), matched.id)
+          .run()
+          .catch(() => {});
+        return {
+          id: matched.id,
+          token: matched.token,
+          name: matched.name,
+          isOwner: false,
+          recovered: true,
+          recoveryCode: rec?.recovery_code || '',
+        };
+      }
+
+      // Multi-use / unlimited invite: only allow same-name recovery when passkey verifies ownership.
+      if (cleanPasskey) {
+        for (const m of sameNameMembers) {
+          const rec = await getMemberRecoveryRow(env, m.id);
+          if (rec?.pin_hash) {
+            const suppliedHash = await sha256Hex(`${m.id}:${cleanPasskey}`);
+            if (suppliedHash === rec.pin_hash) {
+              await env.DB.prepare('UPDATE members SET last_seen = ? WHERE id = ?')
+                .bind(now(), m.id)
+                .run()
+                .catch(() => {});
+              return {
+                id: m.id,
+                token: m.token,
+                name: m.name,
+                isOwner: false,
+                recovered: true,
+                recoveryCode: rec.recovery_code || '',
+              };
+            }
+          }
+        }
+      }
+
+      const slotsLeft = invite.max_uses === 0 || invite.used < invite.max_uses;
+      const hasAnyPin = await Promise.all(sameNameMembers.map((m) => getMemberRecoveryRow(env, m.id)))
+        .then((rows) => rows.some((r) => Boolean(r?.pin_hash)));
+      if (slotsLeft) {
+        throw new Error(
+          hasAnyPin
+            ? '该多人邀请码下已有同名成员：本人重进请填对原重入暗号，新成员请换个昵称'
+            : '该多人邀请码下已有成员使用此昵称；老成员换设备请用「设置 -> 个人找回码」，新成员请换一个昵称'
+        );
+      }
+      throw new Error(
+        hasAnyPin
+          ? '邀请码名额已满；本人重进请填对原重入暗号或个人找回码'
+          : '邀请码已被用完；已加入成员请使用个人找回码恢复'
+      );
     }
   }
 
@@ -172,7 +318,11 @@ export async function redeemInvite(env, code, name) {
   await env.DB.prepare(
     'INSERT INTO members (id, token, name, invite_code, is_owner, created_at, last_seen) VALUES (?, ?, ?, ?, 0, ?, ?)'
   ).bind(id, token, cleanName, invite.code, t, t).run();
-  return { id, token, name: cleanName, isOwner: false };
+  const recovery = await ensureRecoveryForMember(env, id, {
+    passkey: cleanPasskey || undefined,
+    rotateCode: true,
+  });
+  return { id, token, name: cleanName, isOwner: false, recoveryCode: recovery.recoveryCode };
 }
 
 /** List members (owner only). */
@@ -202,6 +352,7 @@ export async function removeMember(env, memberId) {
     env.DB.prepare('DELETE FROM member_favorites WHERE member_id = ?').bind(memberId),
     env.DB.prepare('DELETE FROM members WHERE id = ? AND is_owner = 0').bind(memberId),
   ]);
+  await env.DB.prepare('DELETE FROM member_recovery WHERE member_id = ?').bind(memberId).run().catch(() => {});
   await env.DB.prepare("DELETE FROM track_requests WHERE member_id = ? AND status = 'pending'").bind(memberId).run().catch(() => {});
   return { ok: true };
 }
@@ -210,7 +361,7 @@ export async function removeMember(env, memberId) {
 export async function getFavorites(env, memberId) {
   if (!membersReady(env)) return [];
   const { results } = await env.DB.prepare(
-    'SELECT id, name, artist, album, cover, source FROM member_favorites WHERE member_id = ? ORDER BY added_at DESC'
+    'SELECT id, name, artist, album, cover, source, added_at FROM member_favorites WHERE member_id = ? ORDER BY added_at DESC'
   ).bind(memberId).all();
   return results || [];
 }
@@ -371,21 +522,31 @@ function clientIpFromRequest(request) {
   return 'local';
 }
 
-function checkAuthRateLimit(request, action) {
-  const key = `${action}:${clientIpFromRequest(request)}`;
+function checkAuthRateLimit(request, action, scope = '') {
+  const ip = clientIpFromRequest(request);
+  const normScope = String(scope || '').trim().toUpperCase().slice(0, 32);
+  const keys = normScope ? [`${action}:${ip}:${normScope}`, `${action}:ip:${ip}`] : [`${action}:ip:${ip}`];
   const t = now();
-  const rec = authAttempts.get(key);
-  if (!rec) return { key, blockedSec: 0 };
-  if (rec.blockedUntil > t) {
-    return { key, blockedSec: Math.max(1, Math.ceil((rec.blockedUntil - t) / 1000)) };
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    const limit = i === 0 && normScope ? AUTH_MAX_FAILURES : 24;
+    const rec = authAttempts.get(key);
+    if (!rec) continue;
+    if (rec.blockedUntil > t) {
+      return { keys, blockedSec: Math.max(1, Math.ceil((rec.blockedUntil - t) / 1000)) };
+    }
+    if (t - rec.firstAt > AUTH_WINDOW_MS) {
+      authAttempts.delete(key);
+    } else if (rec.count >= limit) {
+      rec.blockedUntil = t + AUTH_LOCK_BASE_MS;
+      return { keys, blockedSec: Math.max(1, Math.ceil(AUTH_LOCK_BASE_MS / 1000)) };
+    }
   }
-  if (t - rec.firstAt > AUTH_WINDOW_MS) {
-    authAttempts.delete(key);
-  }
-  return { key, blockedSec: 0 };
+  return { keys, blockedSec: 0 };
 }
 
-function recordAuthFailure(key) {
+function recordAuthFailure(keys) {
+  const list = Array.isArray(keys) ? keys : [keys];
   const t = now();
   if (authAttempts.size > 2048) {
     for (const [k, v] of authAttempts) {
@@ -393,20 +554,24 @@ function recordAuthFailure(key) {
       if (authAttempts.size <= 1024) break;
     }
   }
-  const prev = authAttempts.get(key);
-  const rec = prev && t - prev.firstAt <= AUTH_WINDOW_MS
-    ? prev
-    : { count: 0, firstAt: t, blockedUntil: 0 };
-  rec.count += 1;
-  if (rec.count >= AUTH_MAX_FAILURES) {
-    const exp = Math.min(4, rec.count - AUTH_MAX_FAILURES);
-    rec.blockedUntil = t + AUTH_LOCK_BASE_MS * (2 ** exp);
-  }
-  authAttempts.set(key, rec);
+  list.forEach((key, idx) => {
+    const limit = key.includes(':ip:') && list.length > 1 ? 24 : AUTH_MAX_FAILURES;
+    const prev = authAttempts.get(key);
+    const rec = prev && t - prev.firstAt <= AUTH_WINDOW_MS
+      ? prev
+      : { count: 0, firstAt: t, blockedUntil: 0 };
+    rec.count += 1;
+    if (rec.count >= limit) {
+      const exp = Math.min(4, rec.count - limit);
+      rec.blockedUntil = t + AUTH_LOCK_BASE_MS * (2 ** exp);
+    }
+    authAttempts.set(key, rec);
+  });
 }
 
-function clearAuthFailures(key) {
-  authAttempts.delete(key);
+function clearAuthFailures(keys) {
+  const list = Array.isArray(keys) ? keys : [keys];
+  for (const key of list) authAttempts.delete(key);
 }
 
 export async function membersRoute(context, rest, json, fail) {
@@ -417,17 +582,17 @@ export async function membersRoute(context, rest, json, fail) {
 
   // --- Public: redeem an invite, no token needed ---
   if (sub === 'redeem' && request.method === 'POST') {
-    const rate = checkAuthRateLimit(request, 'redeem');
+    const body = await request.json().catch(() => ({}));
+    const rate = checkAuthRateLimit(request, 'redeem', body.code || '');
     if (rate.blockedSec > 0) {
       return fail(`尝试过于频繁，请 ${rate.blockedSec} 秒后再试`, 429);
     }
-    const body = await request.json().catch(() => ({}));
     try {
-      const member = await redeemInvite(env, body.code, body.name);
-      clearAuthFailures(rate.key);
+      const member = await redeemInvite(env, body.code, body.name, body.passkey || '');
+      clearAuthFailures(rate.keys);
       return json({ ok: true, member });
     } catch (err) {
-      recordAuthFailure(rate.key);
+      recordAuthFailure(rate.keys);
       return fail(err.message, 400);
     }
   }
@@ -441,10 +606,10 @@ export async function membersRoute(context, rest, json, fail) {
     const body = await request.json().catch(() => ({}));
     try {
       const owner = await bootstrapOwner(env, body.secret, body.name);
-      clearAuthFailures(rate.key);
+      clearAuthFailures(rate.keys);
       return json({ ok: true, member: owner });
     } catch (err) {
-      recordAuthFailure(rate.key);
+      recordAuthFailure(rate.keys);
       return fail(err.message, 403);
     }
   }
@@ -455,29 +620,71 @@ export async function membersRoute(context, rest, json, fail) {
 
   // --- Who am I ---
   if (sub === 'me' && request.method === 'GET') {
-    return json({ ok: true, member: { id: member.id, name: member.name, isOwner: Boolean(member.is_owner) } });
+    const rec = member.is_owner ? null : await getMemberRecoveryRow(env, member.id);
+    return json({
+      ok: true,
+      member: {
+        id: member.id,
+        name: member.name,
+        isOwner: Boolean(member.is_owner),
+        hasPin: Boolean(rec?.pin_hash),
+        recoveryCode: rec?.recovery_code || '',
+      },
+    });
+  }
+
+  // --- Personal recovery code & re-entry PIN ---
+  if (sub === 'recovery') {
+    if (request.method === 'GET') {
+      if (member.is_owner) return json({ ok: true, recoveryCode: '', hasPin: false });
+      const info = await ensureRecoveryForMember(env, member.id);
+      return json({ ok: true, ...info });
+    }
+    if (request.method === 'POST') {
+      if (member.is_owner) return fail('站长请使用 OWNER_SECRET 认领恢复', 400);
+      const body = await request.json().catch(() => ({}));
+      const info = await ensureRecoveryForMember(env, member.id, {
+        passkey: body.passkey !== undefined ? body.passkey : undefined,
+        rotateCode: Boolean(body.rotate),
+      });
+      return json({ ok: true, ...info });
+    }
   }
 
   // --- Favourites: get / set ---
   if (sub === 'favorites') {
     if (request.method === 'GET') {
-      return json({ ok: true, favorites: await getFavorites(env, member.id) });
+      return json({ ok: true, favorites: await getFavorites(env, member.id), serverTime: now() });
     }
     if (request.method === 'PUT') {
       const body = await request.json().catch(() => ({}));
       const result = await setFavorites(env, member.id, body.favorites);
-      return json({ ok: true, ...result });
+      return json({ ok: true, ...result, serverTime: now() });
     }
     // The delta form, which is what the client actually uses now.
     if (request.method === 'PATCH') {
       const body = await request.json().catch(() => ({}));
       const result = await patchFavorites(env, member.id, body);
-      return json({ ok: true, ...result, favorites: await getFavorites(env, member.id) });
+      return json({ ok: true, ...result, favorites: await getFavorites(env, member.id), serverTime: now() });
     }
   }
 
   // --- Owner-only: manage invites and members ---
   const ownerOnly = () => Boolean(member.is_owner);
+
+  if (sub === 'recovery-link' && request.method === 'POST') {
+    if (!ownerOnly()) return fail('仅 Owner 可为成员生成恢复链接', 403);
+    const body = await request.json().catch(() => ({}));
+    const targetId = String(body.memberId || '').trim();
+    if (!targetId) return fail('缺少 memberId', 400);
+    const target = await env.DB.prepare('SELECT id, name, is_owner FROM members WHERE id = ?')
+      .bind(targetId)
+      .first()
+      .catch(() => null);
+    if (!target || target.is_owner) return fail('未找到该普通成员', 404);
+    const info = await ensureRecoveryForMember(env, target.id, { rotateCode: Boolean(body.rotate) });
+    return json({ ok: true, memberId: target.id, name: target.name, recoveryCode: info.recoveryCode });
+  }
 
   if (sub === 'invites') {
     if (!ownerOnly()) return fail('仅 Owner 可管理邀请码', 403);

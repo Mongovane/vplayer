@@ -160,13 +160,15 @@ export async function evictTo(env, headroom = 0) {
 
 /* ---------------------------------- ingest ---------------------------------- */
 
+const inflightIngest = new Map();
+
 /**
  * Copy a resolved track into the library.
  *
  * The upstream body is streamed straight into R2 rather than buffered, so a
- * large FLAC does not have to fit in the Worker's memory. That does mean the
- * size is only known afterwards, from R2's own accounting — hence the size check
- * against Content-Length up front and the recorded size taken from the object.
+ * large FLAC does not have to fit in the Worker's memory. Concurrent requests
+ * for the same song id coalesce onto one R2 upload so no duplicate object is
+ * stranded as an orphan.
  */
 export async function ingestTrack(env, resolved, signal) {
   if (!libraryReady(env)) throw new Error('未配置音乐库（R2 / D1）');
@@ -175,6 +177,20 @@ export async function ingestTrack(env, resolved, signal) {
   const id = String(resolved.id);
   const existing = await findTrack(env, id);
   if (existing) return { already: true, bytes: existing.bytes };
+
+  const active = inflightIngest.get(id);
+  if (active) return active;
+
+  const task = ingestTrackInner(env, id, resolved, signal).finally(() => {
+    inflightIngest.delete(id);
+  });
+  inflightIngest.set(id, task);
+  return task;
+}
+
+async function ingestTrackInner(env, id, resolved, signal) {
+  const recheck = await findTrack(env, id);
+  if (recheck) return { already: true, bytes: recheck.bytes };
 
   const fetchTarget = resolved.rawUrl || resolved.url;
   let parsedUrl;

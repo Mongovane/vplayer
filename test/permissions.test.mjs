@@ -28,11 +28,23 @@ const { onRequest, __test } = await import('../functions/api/[[path]].js');
  * which is the property that matters for a test like this.
  */
 function makeDB(state) {
+  state.memberRecovery ??= [];
+  state.sourceHealth ??= [];
+  state.customSources ??= [];
   const run = (sql, binds) => {
     const s = sql.replace(/\s+/g, ' ').trim();
 
+    if (s.startsWith('CREATE TABLE IF NOT EXISTS')) {
+      return { run: async () => ({ meta: { changes: 0 } }) };
+    }
     if (s.startsWith('SELECT * FROM members WHERE token')) {
       return { first: () => state.members.find((m) => m.token === binds[0]) || null };
+    }
+    if (s.startsWith('SELECT * FROM members WHERE id = ? AND is_owner = 0')) {
+      return { first: () => state.members.find((m) => m.id === binds[0] && m.is_owner === 0) || null };
+    }
+    if (s.startsWith('SELECT id, name, is_owner FROM members WHERE id')) {
+      return { first: () => state.members.find((m) => m.id === binds[0]) || null };
     }
     // The access gate's own probe. Without this case it answered null, the gate
     // concluded the site was still fresh, and every test in this file ran with
@@ -102,6 +114,9 @@ function makeDB(state) {
     if (s.includes("FROM track_requests WHERE status = 'pending'")) {
       return { all: async () => ({ results: state.requests.filter((r) => r.status === 'pending') }) };
     }
+    if (s.includes("FROM track_requests WHERE member_id") && s.includes("COUNT(*)")) {
+      return { first: () => ({ n: state.requests.filter((r) => r.member_id === binds[0] && r.status === 'pending').length }) };
+    }
     if (s.includes('FROM track_requests WHERE member_id')) {
       return { all: async () => ({ results: state.requests.filter((r) => r.member_id === binds[0]) }) };
     }
@@ -166,6 +181,78 @@ function makeDB(state) {
     }
     if (s.includes('member_favorites')) {
       return { run: async () => ({}), all: async () => ({ results: state.favorites }) };
+    }
+    if (s.startsWith('DELETE FROM member_recovery WHERE member_id')) {
+      return {
+        run: async () => {
+          state.memberRecovery = state.memberRecovery.filter((r) => r.member_id !== binds[0]);
+          return { meta: { changes: 1 } };
+        },
+      };
+    }
+    if (s.startsWith('SELECT * FROM member_recovery WHERE recovery_code')) {
+      return { first: () => state.memberRecovery.find((r) => r.recovery_code === binds[0]) || null };
+    }
+    if (s.startsWith('SELECT * FROM member_recovery WHERE member_id')) {
+      return { first: () => state.memberRecovery.find((r) => r.member_id === binds[0]) || null };
+    }
+    if (s.startsWith('INSERT INTO member_recovery')) {
+      return {
+        run: async () => {
+          const [member_id, pin_hash, recovery_code, updated_at] = binds;
+          const idx = state.memberRecovery.findIndex((r) => r.member_id === member_id);
+          const row = { member_id, pin_hash, recovery_code, updated_at };
+          if (idx >= 0) state.memberRecovery[idx] = row;
+          else state.memberRecovery.push(row);
+          return { meta: { changes: 1 } };
+        },
+      };
+    }
+    if (s.startsWith('SELECT * FROM source_health')) {
+      return { all: async () => ({ results: state.sourceHealth }) };
+    }
+    if (s.startsWith('DELETE FROM source_health WHERE name')) {
+      return {
+        run: async () => {
+          state.sourceHealth = state.sourceHealth.filter((r) => r.name !== binds[0]);
+          return { meta: { changes: 1 } };
+        },
+      };
+    }
+    if (s.startsWith('INSERT INTO source_health')) {
+      return {
+        run: async () => {
+          const [name, score, ewma_ms, success_count, fail_count, consecutive_fail, cooldown_until, last_ok_at, last_probe_at, last_error, disabled, updated_at] = binds;
+          const row = { name, score, ewma_ms, success_count, fail_count, consecutive_fail, cooldown_until, last_ok_at, last_probe_at, last_error, disabled, updated_at };
+          const idx = state.sourceHealth.findIndex((r) => r.name === name);
+          if (idx >= 0) state.sourceHealth[idx] = row;
+          else state.sourceHealth.push(row);
+          return { meta: { changes: 1 } };
+        },
+      };
+    }
+    if (s.startsWith('SELECT * FROM custom_sources')) {
+      return { all: async () => ({ results: state.customSources.filter((c) => c.enabled !== 0) }) };
+    }
+    if (s.startsWith('DELETE FROM custom_sources WHERE name')) {
+      return {
+        run: async () => {
+          state.customSources = state.customSources.filter((c) => c.name !== binds[0]);
+          return { meta: { changes: 1 } };
+        },
+      };
+    }
+    if (s.startsWith('INSERT INTO custom_sources')) {
+      return {
+        run: async () => {
+          const [name, base, api_key, style, platforms, priority, created_at] = binds;
+          const row = { name, base, api_key, style, platforms, priority, enabled: 1, created_at };
+          const idx = state.customSources.findIndex((c) => c.name === name);
+          if (idx >= 0) state.customSources[idx] = row;
+          else state.customSources.push(row);
+          return { meta: { changes: 1 } };
+        },
+      };
     }
     if (s.includes("sqlite_master")) {
       return { first: () => (state.migrated ? { name: 'track_requests' } : null) };
@@ -233,6 +320,9 @@ function freshState() {
     requests: [],
     invites: [{ code: 'AAAA-BBBB', label: '', max_uses: 1, used: 0, created_at: 1, expires_at: null }],
     favorites: [],
+    memberRecovery: [],
+    sourceHealth: [],
+    customSources: [],
     migrated: true,
     unknownSql: [],
   };
@@ -248,12 +338,14 @@ async function call(state, path, { method = 'GET', token, body, headers: extraHe
     headers,
     body: body === undefined ? undefined : JSON.stringify(body),
   });
+  const waits = [];
   const res = await onRequest({
     request,
     env: makeEnv(state),
     params: { path: path.split('?')[0].split('/') },
-    waitUntil: () => {},
+    waitUntil: (p) => waits.push(Promise.resolve(p).catch(() => {})),
   });
+  if (waits.length) await Promise.all(waits);
   const json = await res.json().catch(() => ({}));
   return { status: res.status, json, headers: res.headers };
 }
@@ -1516,6 +1608,190 @@ await test("v172 regressions: member invite recovery, multi-use/unlimited invite
     });
     assert.equal(stream403.status, 403);
     assert.equal(stream403.headers.get("cache-control"), "no-store");
+  } finally {
+    __test.clearLxHealth();
+    globalThis.fetch = realFetch;
+  }
+});
+
+await test("v173 regressions: multi-user collision defense, REC- recovery, NAT rate-limit scoping, pending quota, ingest dedup, HA node auto-promotion, and primary circuit breaker", async () => {
+  __test.clearLxHealth();
+  const state = freshState();
+  state.invites.push({ code: "MUL5-CODE", label: "多人组", max_uses: 5, used: 0, created_at: 1, expires_at: null });
+  state.invites.push({ code: "GOOD-CODE", label: "好码", max_uses: 5, used: 0, created_at: 1, expires_at: null });
+
+  // 1. Multi-use invite: prevents nickname hijack, enforces passkey, supports personal REC- recovery, revokes on removal
+  const userA = await call(state, "members/redeem", {
+    method: "POST",
+    headers: { "cf-connecting-ip": "198.51.100.31" },
+    body: { code: "MUL5-CODE", name: "小明", passkey: "pin-alpha" },
+  });
+  assert.equal(userA.status, 200, JSON.stringify(userA.json));
+  assert.match(userA.json.member.recoveryCode || "", /^REC-[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+
+  const strangerHijack = await call(state, "members/redeem", {
+    method: "POST",
+    headers: { "cf-connecting-ip": "198.51.100.32" },
+    body: { code: "MUL5-CODE", name: "小明" },
+  });
+  assert.equal(strangerHijack.status, 400);
+  assert.ok(!strangerHijack.json.member?.token, "same nickname on multi-use invite must never hijack user A's token");
+
+  const wrongPinHijack = await call(state, "members/redeem", {
+    method: "POST",
+    headers: { "cf-connecting-ip": "198.51.100.33" },
+    body: { code: "MUL5-CODE", name: "小明", passkey: "wrong-pin" },
+  });
+  assert.equal(wrongPinHijack.status, 400);
+
+  const userAReenter = await call(state, "members/redeem", {
+    method: "POST",
+    headers: { "cf-connecting-ip": "198.51.100.34" },
+    body: { code: "MUL5-CODE", name: "小明", passkey: "pin-alpha" },
+  });
+  assert.equal(userAReenter.status, 200);
+  assert.equal(userAReenter.json.member.recovered, true);
+  assert.equal(userAReenter.json.member.token, userA.json.member.token);
+
+  const userAByRec = await call(state, "members/redeem", {
+    method: "POST",
+    headers: { "cf-connecting-ip": "198.51.100.35" },
+    body: { code: userA.json.member.recoveryCode, name: "" },
+  });
+  assert.equal(userAByRec.status, 200);
+  assert.equal(userAByRec.json.member.token, userA.json.member.token);
+
+  const userB = await call(state, "members/redeem", {
+    method: "POST",
+    headers: { "cf-connecting-ip": "198.51.100.36" },
+    body: { code: "MUL5-CODE", name: "小红" },
+  });
+  assert.equal(userB.status, 200);
+  assert.notEqual(userB.json.member.id, userA.json.member.id);
+
+  const ownerRecLink = await call(state, "members/recovery-link", {
+    method: "POST",
+    token: "owner-token",
+    body: { memberId: userB.json.member.id },
+  });
+  assert.equal(ownerRecLink.status, 200);
+  assert.match(ownerRecLink.json.recoveryCode, /^REC-/);
+
+  await call(state, "members/remove", { method: "POST", token: "owner-token", body: { memberId: userB.json.member.id } });
+  const revokedRec = await call(state, "members/redeem", {
+    method: "POST",
+    headers: { "cf-connecting-ip": "198.51.100.37" },
+    body: { code: ownerRecLink.json.recoveryCode },
+  });
+  assert.equal(revokedRec.status, 400);
+
+  // 2. Shared-NAT rate-limit isolation: spamming BAD-1 6 times on an office IP never locks out colleague redeeming GOOD-CODE
+  for (let i = 0; i < 6; i++) {
+    await call(state, "members/redeem", {
+      method: "POST",
+      headers: { "cf-connecting-ip": "203.0.113.150" },
+      body: { code: "BAD-1", name: "oops" },
+    });
+  }
+  const lockedBad = await call(state, "members/redeem", {
+    method: "POST",
+    headers: { "cf-connecting-ip": "203.0.113.150" },
+    body: { code: "BAD-1", name: "oops" },
+  });
+  assert.equal(lockedBad.status, 429);
+  const colleagueGood = await call(state, "members/redeem", {
+    method: "POST",
+    headers: { "cf-connecting-ip": "203.0.113.150" },
+    body: { code: "GOOD-CODE", name: "同事A" },
+  });
+  assert.equal(colleagueGood.status, 200, "healthy code on shared NAT IP must not be collateral-blocked");
+
+  // 3. Pending request per-member cap (30) & concurrent ingestTrack R2 deduplication
+  for (let i = 0; i < 30; i++) {
+    state.requests.push({ id: `req-${i}`, member_id: "mem", member_name: "小明", status: "pending", requested_at: 1 });
+  }
+  const overQuota = await call(state, "library/999888", {
+    method: "PUT",
+    token: "member-token",
+    body: { name: "超限曲目" },
+  });
+  assert.equal(overQuota.status, 429);
+
+  const { ingestTrack } = await import("../functions/api/_library.js");
+  let putCalls = 0;
+  let fetchCalls = 0;
+  const dedupEnv = makeEnv(freshState());
+  dedupEnv.MUSIC.put = async (_key, body) => {
+    putCalls += 1;
+    await new Response(body).arrayBuffer();
+    return { size: 2048 };
+  };
+  globalThis.fetch = async (u) => {
+    fetchCalls += 1;
+    return new Response(new Uint8Array(2048), { status: 200, headers: { "content-type": "audio/mpeg", "content-length": "2048" } });
+  };
+  const [ingA, ingB] = await Promise.all([
+    ingestTrack(dedupEnv, { id: "777666", url: "https://cdn.example.com/song.mp3", name: "Dedup" }),
+    ingestTrack(dedupEnv, { id: "777666", url: "https://cdn.example.com/song.mp3", name: "Dedup" }),
+  ]);
+  assert.equal(putCalls, 1, "concurrent ingestTrack for same id must coalesce onto 1 R2 put");
+  assert.equal(fetchCalls, 1);
+  assert.equal(ingA.bytes, 2048);
+  assert.equal(ingB.bytes, 2048);
+
+  // 4. HA node probing, D1 score promotion, custom node verification/addition, and primary circuit breaker
+  let primaryHits = 0;
+  globalThis.fetch = async (input) => {
+    const u = String(input?.url ?? input);
+    if (u.includes("api.chksz.com")) {
+      primaryHits += 1;
+      return new Response("Unauthorized", { status: 401 });
+    }
+    if (u.includes("custom-fast.example.com")) {
+      return new Response(JSON.stringify({ url: "https://cdn.example.com/custom-fast.mp3" }), { status: 200 });
+    }
+    if (u.includes("music-api.gdstudio.xyz/api.php?types=url")) {
+      return new Response("down", { status: 502 });
+    }
+    if (u.includes("injahow.cn")) {
+      return new Response(JSON.stringify({ url: "https://m7.music.126.net/injahow-fast.mp3" }), { status: 200 });
+    }
+    return new Response("not found", { status: 404 });
+  };
+
+  try {
+    const addCustom = await call(state, "sources", {
+      method: "POST",
+      token: "owner-token",
+      body: { name: "custom-fast", base: "https://custom-fast.example.com", style: "path", platforms: "wy,tx" },
+    });
+    assert.equal(addCustom.status, 200, JSON.stringify(addCustom.json));
+
+    const probeRes = await call(state, "sources/probe", { method: "POST", token: "owner-token" });
+    assert.equal(probeRes.status, 200);
+    assert.ok(["custom-fast", "meting-injahow"].includes(probeRes.json.bestNode));
+
+    const listSources = await call(state, "sources", { token: "member-token" });
+    assert.equal(listSources.status, 200);
+    assert.ok(listSources.json.sources.some((s) => s.name === "gd-api" && s.status === "open"));
+    assert.ok(listSources.json.sources.findIndex((s) => s.name === "custom-fast") < listSources.json.sources.findIndex((s) => s.name === "gd-api"));
+
+    // Simulate worker cold-start clearing in-memory cache while preserving D1 source_health & custom_sources
+    __test.clearLxHealth();
+    const firstSong = await call(state, "song?id=36990266&level=exhigh", { token: "member-token" });
+    assert.equal(firstSong.status, 200, JSON.stringify(firstSong.json));
+    assert.ok(["custom-fast", "meting-injahow"].includes(firstSong.json.song.backend));
+    assert.equal(primaryHits, 1, "first 401 should trip primary-chksz circuit breaker");
+
+    const secondSong = await call(state, "song?id=186016&level=exhigh", { token: "member-token" });
+    assert.equal(secondSong.status, 200);
+    assert.equal(secondSong.json.song.primaryBypassed, true);
+    assert.equal(primaryHits, 1, "open primary circuit must bypass api.chksz.com in 0ms");
+
+    await call(state, "sources", { method: "PATCH", token: "owner-token", body: { name: "custom-fast", disabled: true } });
+    const afterDisable = await call(state, "sources", { token: "member-token" });
+    assert.equal(afterDisable.json.sources.find((s) => s.name === "custom-fast")?.disabled, true);
+    await call(state, "sources", { method: "DELETE", token: "owner-token", body: { name: "custom-fast" } });
   } finally {
     __test.clearLxHealth();
     globalThis.fetch = realFetch;

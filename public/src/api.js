@@ -773,11 +773,76 @@ async function memberCall(path, { method = 'GET', body } = {}) {
   return data;
 }
 
-/** Redeem an invite code → stores the token, returns the member. */
-export async function joinWithInvite(code, name) {
-  const data = await memberCall('redeem', { method: 'POST', body: { code, name } });
+/** Redeem an invite or REC- recovery code → stores the token, returns the member. */
+export async function joinWithInvite(code, name, passkey = '') {
+  const data = await memberCall('redeem', { method: 'POST', body: { code, name, passkey } });
   if (data.member?.token) setMemberToken(data.member.token);
   return data.member;
+}
+
+export function getMemberRecovery() {
+  return memberCall('recovery');
+}
+
+export function saveMemberRecovery({ passkey, rotate = false } = {}) {
+  return memberCall('recovery', { method: 'POST', body: { passkey, rotate } });
+}
+
+export function createMemberRecoveryLink(memberId, rotate = false) {
+  return memberCall('recovery-link', { method: 'POST', body: { memberId, rotate } });
+}
+
+export function sourcesList() {
+  return call('sources');
+}
+
+export function sourcesProbe() {
+  return fetch('/api/sources/probe', { method: 'POST', headers: { accept: 'application/json', ...authHeaders() } })
+    .then(async (res) => {
+      if (res.status === 401 && onUnauthorized) onUnauthorized(Boolean(memberToken()));
+      const data = await res.json().catch(() => null);
+      if (!res.ok || data?.ok === false) throw new Error(data?.error || `探测失败（${res.status}）`);
+      return data;
+    });
+}
+
+export function sourcesAdd(payload) {
+  return fetch('/api/sources', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json', ...authHeaders() },
+    body: JSON.stringify(payload),
+  }).then(async (res) => {
+    if (res.status === 401 && onUnauthorized) onUnauthorized(Boolean(memberToken()));
+    const data = await res.json().catch(() => null);
+    if (!res.ok || data?.ok === false) throw new Error(data?.error || `添加失败（${res.status}）`);
+    return data;
+  });
+}
+
+export function sourcesToggle(name, disabled) {
+  return fetch('/api/sources', {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json', accept: 'application/json', ...authHeaders() },
+    body: JSON.stringify({ name, disabled }),
+  }).then(async (res) => {
+    if (res.status === 401 && onUnauthorized) onUnauthorized(Boolean(memberToken()));
+    const data = await res.json().catch(() => null);
+    if (!res.ok || data?.ok === false) throw new Error(data?.error || `操作失败（${res.status}）`);
+    return data;
+  });
+}
+
+export function sourcesDelete(name) {
+  return fetch('/api/sources', {
+    method: 'DELETE',
+    headers: { 'content-type': 'application/json', accept: 'application/json', ...authHeaders() },
+    body: JSON.stringify({ name }),
+  }).then(async (res) => {
+    if (res.status === 401 && onUnauthorized) onUnauthorized(Boolean(memberToken()));
+    const data = await res.json().catch(() => null);
+    if (!res.ok || data?.ok === false) throw new Error(data?.error || `删除失败（${res.status}）`);
+    return data;
+  });
 }
 
 /** Owner bootstrap with the secret → stores the token. */

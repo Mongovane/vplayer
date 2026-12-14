@@ -18,7 +18,7 @@
 <link rel="icon" href="/img/vane.svg" type="image/svg+xml">
 <link rel="icon" href="/img/vane-192.png" sizes="192x192" type="image/png">
 <link rel="apple-touch-icon" href="/img/vane-180.png">
-<link rel="stylesheet" href="/styles/vane.css?v=v172">
+<link rel="stylesheet" href="/styles/vane.css?v=v173">
 <link rel="preconnect" href="https://p1.music.126.net" crossorigin>
 </head>
 <body>
@@ -64,11 +64,14 @@
         <span class="gate__pill">+ CREW PASS · 成员通行</span>
       </div>
       <div class="gate__brand"><span>通行铭牌核验</span></div>
-      <p class="gate__hint">这是一个私有音乐站点，请凭邀请码与昵称佩牌入场；更换浏览器或添加到主屏幕后，填写原邀请码与原昵称即可恢复收藏。</p>
+      <p class="gate__hint">这是一个私有音乐站点：请凭邀请码与昵称佩牌入场；换设备或添加到主屏幕后，可使用「个人找回码」或原邀请码安全重入。</p>
       <div class="gate__ticket-box">
         <div class="gate__field">
-          <input id="gateCode" placeholder="邀请码 (XXXX-XXXX)" autocomplete="off" autocapitalize="characters" spellcheck="false" style="text-transform:uppercase">
+          <input id="gateCode" placeholder="邀请码 / 个人找回码" autocomplete="off" autocapitalize="characters" spellcheck="false" style="text-transform:uppercase">
           <input id="gateName" placeholder="昵称" autocomplete="nickname">
+        </div>
+        <div class="gate__pin-row">
+          <input id="gatePasskey" type="password" placeholder="重入暗号（选填 · 多人码建议设置防撞名）" autocomplete="off">
         </div>
         <button class="btn btn--brass gate__btn" id="gateJoinBtn">核验并佩牌入场</button>
         <p class="gate__status" id="gateStatus"></p>
@@ -651,7 +654,7 @@
   <div class="sheet sheet--fullscreen">
     <div class="sheet__head oh">
       <h2 id="settingsTitle">设置</h2>
-      <span class="gauge vr" style="margin-left:auto">VANE · V172</span>
+      <span class="gauge vr" style="margin-left:auto">VANE · V173</span>
       <button class="iconbtn ib" id="settingsClose" aria-label="Close settings">
         <svg viewBox="0 0 24 24"><use href="#i-close"/></svg>
       </button>
@@ -684,8 +687,41 @@
               <button data-resolver="auto" aria-pressed="true">主源优先</button>
               <button data-resolver="lx" aria-pressed="false">备用源</button>
             </div>
+            <div class="source-ha-bar" id="sourceHealthBar">
+              <span class="source-ha-summary num" id="sourceHealthSummary">正在同步全站节点健康排行…</span>
+              <button class="cp cp--sm" id="probeSourcesBtn" type="button" hidden>测速优选</button>
+            </div>
             <p class="opt__note num lx-test-box" id="lxTestResult"></p>
           </div>
+
+          <details class="fold fold-row" id="sourceManageFold" hidden>
+            <summary class="si fold-row__sum">
+              <div class="si__meta">
+                <span class="si__title">备用源节点健康矩阵与热替换</span>
+                <span class="si__sub">故障自动熔断降级 · 更快可用源自动晋升首选 · 支持自定义添加</span>
+              </div>
+              <svg class="fold__mark" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><use href="#i-chevron"/></svg>
+            </summary>
+            <div class="fold-row__body">
+              <div class="si si--sub">
+                <div class="source-add-grid">
+                  <input id="customSourceName" placeholder="节点名 (如 my-node)" autocomplete="off" spellcheck="false">
+                  <input id="customSourceBase" placeholder="接口基地址 https://..." autocomplete="off" spellcheck="false">
+                  <select id="customSourceStyle" class="owner-uses-select" aria-label="协议类型">
+                    <option value="path">LX Path</option>
+                    <option value="query">LX Query</option>
+                    <option value="meting">Meting API</option>
+                    <option value="gd">GD Studio</option>
+                    <option value="tunehub">TuneHub</option>
+                    <option value="ncm">NCM API</option>
+                  </select>
+                  <input id="customSourcePlatforms" placeholder="平台 wy,tx,kg" value="wy,tx,kg" autocomplete="off">
+                  <button class="cp go cp--sm" id="addCustomSourceBtn" type="button">验证并添加</button>
+                </div>
+                <div class="sfiles source-node-list" id="sourceHealthList"></div>
+              </div>
+            </div>
+          </details>
 
           <div class="si si--inline">
             <div class="si__meta">
@@ -789,9 +825,12 @@
 
             <div id="memberJoin">
               <div class="jr jr--inline">
-                <input id="inviteCodeInput" placeholder="邀请码 XXXX-XXXX" autocomplete="off" autocapitalize="characters" spellcheck="false" style="text-transform:uppercase">
+                <input id="inviteCodeInput" placeholder="邀请码 / 个人找回码" autocomplete="off" autocapitalize="characters" spellcheck="false" style="text-transform:uppercase">
                 <input id="memberNameInput" placeholder="昵称" autocomplete="nickname">
                 <button class="cp go jr__btn" id="joinBtn">加入</button>
+              </div>
+              <div class="jr jr--inline" style="margin-top:6px">
+                <input id="memberPasskeyInput" type="password" placeholder="重入暗号（选填 · 多人码建议设置）" autocomplete="off">
               </div>
               <p class="sd opt__note num" id="joinStatus"></p>
             </div>
@@ -805,6 +844,20 @@
                 <div class="member-status-box__actions">
                   <button class="cp g" id="favSyncNowBtn">立即同步</button>
                   <button class="cp" id="memberLogoutBtn">退出</button>
+                </div>
+              </div>
+
+              <div id="memberRecoveryBox" hidden class="member-recovery-box">
+                <div class="member-recovery-box__row">
+                  <div class="si__meta">
+                    <span class="gauge">跨设备个人找回码</span>
+                    <span class="si__sub num" id="memberRecoveryCode">REC-••••-••••</span>
+                  </div>
+                  <button class="cp cp--sm" id="copyRecoveryBtn" type="button">复制找回码</button>
+                </div>
+                <div class="jr jr--inline" style="margin-top:6px">
+                  <input id="memberPinInput" type="password" placeholder="设置或修改重入暗号（可选）" autocomplete="off">
+                  <button class="cp cp--sm jr__btn" id="saveMemberPinBtn" type="button">保存暗号</button>
                 </div>
               </div>
 
@@ -1155,7 +1208,7 @@
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="hint" id="iosInstallHint">在 Safari 点底部的「分享」，选「添加到主屏幕」，之后从桌面图标打开即可全屏使用。<button type="button" id="iosInstallHintClose">知道了</button></div>
 
-<script src="/src/boot-ios.js?v=v172"></script>
-<script type="module" src="/src/main.js?v=v172"></script>
+<script src="/src/boot-ios.js?v=v173"></script>
+<script type="module" src="/src/main.js?v=v173"></script>
 </body>
 </html>

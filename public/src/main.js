@@ -72,6 +72,16 @@ const el = {
   resolverPick: $('resolverPick'),
   lxTestBtn: $('lxTestBtn'),
   lxTestResult: $('lxTestResult'),
+  sourceHealthBar: $('sourceHealthBar'),
+  sourceHealthSummary: $('sourceHealthSummary'),
+  probeSourcesBtn: $('probeSourcesBtn'),
+  sourceManageFold: $('sourceManageFold'),
+  customSourceName: $('customSourceName'),
+  customSourceBase: $('customSourceBase'),
+  customSourceStyle: $('customSourceStyle'),
+  customSourcePlatforms: $('customSourcePlatforms'),
+  addCustomSourceBtn: $('addCustomSourceBtn'),
+  sourceHealthList: $('sourceHealthList'),
   playBtn: $('playBtn'),
   playIcon: $('playIcon'),
   prevBtn: $('prevBtn'),
@@ -135,6 +145,7 @@ const el = {
   gateThemePick: $('gateThemePick'),
   gateCode: $('gateCode'),
   gateName: $('gateName'),
+  gatePasskey: $('gatePasskey'),
   gateJoinBtn: $('gateJoinBtn'),
   gateStatus: $('gateStatus'),
   gateSecret: $('gateSecret'),
@@ -143,8 +154,14 @@ const el = {
   memberJoin: $('memberJoin'),
   memberInfo: $('memberInfo'),
   memberIdentity: $('memberIdentity'),
+  memberRecoveryBox: $('memberRecoveryBox'),
+  memberRecoveryCode: $('memberRecoveryCode'),
+  copyRecoveryBtn: $('copyRecoveryBtn'),
+  memberPinInput: $('memberPinInput'),
+  saveMemberPinBtn: $('saveMemberPinBtn'),
   inviteCodeInput: $('inviteCodeInput'),
   memberNameInput: $('memberNameInput'),
+  memberPasskeyInput: $('memberPasskeyInput'),
   joinBtn: $('joinBtn'),
   joinStatus: $('joinStatus'),
   ownerSecretInput: $('ownerSecretInput'),
@@ -644,7 +661,15 @@ function paintReadout() {
   }
 
   el.fault.hidden = !s.playbackError;
-  el.fault.textContent = s.playbackError;
+  if (s.playbackError && t?.id && !s.loading) {
+    el.fault.dataset.retry = 'true';
+    el.fault.title = '点击切换健康备用源并重试当前歌曲';
+    el.fault.textContent = `${s.playbackError}（点击换源重试）`;
+  } else {
+    el.fault.dataset.retry = 'false';
+    el.fault.title = '';
+    el.fault.textContent = s.playbackError || '';
+  }
 
   const posTag = s.index >= 0 && s.tracks.length ? `${s.index + 1}/${s.tracks.length}` : `${s.tracks.length}`;
   const primaryArtist = t?.artist ? String(t.artist).split(/[\/、,&，]/)[0].trim() : '';
@@ -1753,25 +1778,38 @@ function paintContext() {
  * bytes. Downloading them is a separate, deliberate act, which is what makes a
  * favourite cheap enough to add on impulse.
  */
-const FAV_DELETED_KEY = 'vplayer:favdeleted';
-let favDeleted = new Set();
+const FAV_DELETED_KEY = 'vplayer:favdeleted_v2';
+const FAV_DELETED_TTL_MS = 14 * 86400 * 1000;
+let favDeleted = new Map();
 try {
-  const rawDel = JSON.parse(localStorage.getItem(FAV_DELETED_KEY) || '[]');
-  if (Array.isArray(rawDel)) favDeleted = new Set(rawDel);
+  const rawDel = JSON.parse(localStorage.getItem(FAV_DELETED_KEY) || 'null');
+  const nowTs = Date.now();
+  if (rawDel && typeof rawDel === 'object' && !Array.isArray(rawDel)) {
+    for (const [k, ts] of Object.entries(rawDel)) {
+      const n = Number(ts) || 0;
+      if (n > 0 && nowTs - n < FAV_DELETED_TTL_MS) favDeleted.set(k, n);
+    }
+  }
 } catch {}
 function saveFavDeleted() {
   try {
-    localStorage.setItem(FAV_DELETED_KEY, JSON.stringify([...favDeleted].slice(-600)));
+    const nowTs = Date.now();
+    const out = {};
+    for (const [k, ts] of [...favDeleted.entries()].slice(-500)) {
+      if (nowTs - ts < FAV_DELETED_TTL_MS) out[k] = ts;
+    }
+    localStorage.setItem(FAV_DELETED_KEY, JSON.stringify(out));
   } catch {}
 }
 function markFavDeleted(item) {
   if (!item) return;
+  const ts = Date.now();
   const id = normId(item.id);
   const raw = String(item.id ?? '');
   const key = normKey(item);
-  if (id) favDeleted.add(id);
-  if (raw) favDeleted.add(raw);
-  if (key) favDeleted.add(key);
+  if (id) favDeleted.set(id, ts);
+  if (raw) favDeleted.set(raw, ts);
+  if (key) favDeleted.set(key, ts);
   saveFavDeleted();
 }
 function unmarkFavDeleted(item) {
@@ -1782,11 +1820,21 @@ function unmarkFavDeleted(item) {
   if (key) favDeleted.delete(key);
   saveFavDeleted();
 }
-function isFavDeleted(item) {
+function isFavDeleted(item, serverAddedAt = 0) {
   if (!item) return false;
-  if (favDeleted.has(normId(item.id)) || favDeleted.has(String(item.id ?? ''))) return true;
-  const key = normKey(item);
-  return Boolean(key && favDeleted.has(key));
+  const delAt = Math.max(
+    favDeleted.get(normId(item.id)) || 0,
+    favDeleted.get(String(item.id ?? '')) || 0,
+    (normKey(item) && favDeleted.get(normKey(item))) || 0
+  );
+  if (!delAt) return false;
+  // Cross-device safety: if another device re-favorited the track AFTER this device deleted it,
+  // respect the newer remote favorite instead of deleting it again.
+  if (serverAddedAt > 0 && serverAddedAt > delAt + 1500) {
+    unmarkFavDeleted(item);
+    return false;
+  }
+  return true;
 }
 const isFav = (itemOrId) => {
   const favs = store.get().favorites;
@@ -1981,7 +2029,8 @@ async function flushFav({ quiet = true } = {}) {
     const merged = [];
     for (const f of cloud) {
       const fid = normId(f.id) || String(f.id);
-      if (favQueue.remove[fid] || favQueue.remove[String(f.id)] || isFavDeleted(f)) {
+      const addedAt = Number(f.added_at) || 0;
+      if (favQueue.remove[fid] || favQueue.remove[String(f.id)] || isFavDeleted(f, addedAt)) {
         favQueue.remove[String(f.id)] = true;
         if (f?.name) favQueue.removeNames.push({ name: f.name, artist: f.artist || '' });
         continue;
@@ -3243,6 +3292,7 @@ let stopSettingsPoll = () => {};
 let activeLanyard = null;
 let currentAuthRole = 'guest';
 let currentMemberName = '';
+let siteRequiresAuth = false;
 let dockInstance = null;
 function destroyPostcardLanyard() {
   if (activeLanyard) {
@@ -5289,6 +5339,116 @@ function bindEvents() {
   // shown their own (empty) queue instead of everyone's.
   let iAmOwner = false;
 
+  async function paintSourceHealth() {
+    if (siteRequiresAuth && !api.memberToken()) {
+      if (el.sourceHealthSummary) el.sourceHealthSummary.textContent = '登录后查看并自动优选全站备用节点';
+      if (el.sourceHealthList) el.sourceHealthList.textContent = '';
+      return;
+    }
+    try {
+      const data = await api.sourcesList();
+      const sources = Array.isArray(data?.sources) ? data.sources : [];
+      const healthyCount = sources.filter((x) => !x.disabled && x.status !== 'open').length;
+      const best = sources.find((x) => x.isBest) || sources.find((x) => !x.disabled && x.status !== 'open');
+      const pri = data?.primary;
+      const priTag = !pri?.configured
+        ? '无主源Key'
+        : pri.open
+          ? `主源已熔断(${pri.cooldownSec}s)`
+          : '主源正常';
+      if (el.sourceHealthSummary) {
+        el.sourceHealthSummary.textContent = best
+          ? `${priTag} · 首选 ${best.name} (${best.ewmaMs}ms) · ${healthyCount}/${sources.length} 备用在线`
+          : `${priTag} · 备用节点探测中 (${healthyCount}/${sources.length})`;
+      }
+      if (el.sourceHealthList && (iAmOwner || currentAuthRole === 'guest')) {
+        el.sourceHealthList.textContent = '';
+        for (const node of sources) {
+          const row = document.createElement('div');
+          row.className = 'sfile';
+          const dot = document.createElement('span');
+          dot.className = `source-dot ${node.disabled ? 'is-disabled' : node.status === 'open' ? 'is-open' : node.status === 'healthy' ? 'is-healthy' : ''}`;
+          const meta = document.createElement('span');
+          meta.className = 'sfile__meta';
+          const name = document.createElement('span');
+          name.className = 'sfile__name';
+          name.append(dot, document.createTextNode(`${node.name}${node.isBest ? ' · ★首选' : ''}${node.custom ? ' · 自定义' : ''}`));
+          const sub = document.createElement('span');
+          sub.className = 'sfile__sub num';
+          const errBit = node.lastError ? ` · ${node.lastError}` : '';
+          sub.textContent = node.disabled
+            ? `已停用 · ${node.platforms}`
+            : node.status === 'open'
+              ? `熔断恢复 ${node.cooldownSec}s · ${node.style} [${node.platforms}]${errBit}`
+              : `评分 ${node.score} · ${node.ewmaMs}ms · 成${node.successCount}/败${node.failCount} · ${node.style} [${node.platforms}]`;
+          meta.append(name, sub);
+          row.append(meta);
+
+          if (iAmOwner) {
+            const toggleBtn = document.createElement('button');
+            toggleBtn.type = 'button';
+            toggleBtn.className = 'sfile__act';
+            toggleBtn.textContent = node.disabled ? '启用' : '停用';
+            toggleBtn.addEventListener('click', async () => {
+              toggleBtn.disabled = true;
+              try {
+                await api.sourcesToggle(node.name, !node.disabled);
+                toast(node.disabled ? `已启用 ${node.name}` : `已停用 ${node.name}`);
+                paintSourceHealth();
+              } catch (err) {
+                toast(err.message, 'error');
+                toggleBtn.disabled = false;
+              }
+            });
+            row.append(toggleBtn);
+            if (node.custom) {
+              const delBtn = document.createElement('button');
+              delBtn.type = 'button';
+              delBtn.className = 'sfile__act sfile__act--danger';
+              delBtn.textContent = '删除';
+              delBtn.addEventListener('click', async () => {
+                delBtn.disabled = true;
+                try {
+                  await api.sourcesDelete(node.name);
+                  toast(`已移除自定义节点 ${node.name}`);
+                  paintSourceHealth();
+                } catch (err) {
+                  toast(err.message, 'error');
+                  delBtn.disabled = false;
+                }
+              });
+              row.append(delBtn);
+            }
+          }
+          el.sourceHealthList.append(row);
+        }
+      }
+    } catch {
+      if (el.sourceHealthSummary) el.sourceHealthSummary.textContent = '备用源状态将在听歌时自动同步';
+    }
+  }
+
+  async function paintMemberRecovery() {
+    if (!el.memberRecoveryBox) return;
+    if (iAmOwner || currentAuthRole !== 'member') {
+      el.memberRecoveryBox.hidden = true;
+      return;
+    }
+    el.memberRecoveryBox.hidden = false;
+    try {
+      const info = await api.getMemberRecovery();
+      if (el.memberRecoveryCode) {
+        el.memberRecoveryCode.textContent = info?.recoveryCode || '暂无找回码';
+        el.memberRecoveryCode.dataset.code = info?.recoveryCode || '';
+      }
+      if (el.memberPinInput) {
+        el.memberPinInput.placeholder = info?.hasPin ? '已启用重入暗号（留空保存可清除）' : '设置重入暗号（多人码防撞名）';
+      }
+    } catch {
+      el.memberRecoveryBox.hidden = true;
+    }
+  }
+
   async function paintMembership() {
     const me = await api.whoAmI();
     const claimCard = $('ownerClaimFold');
@@ -5299,11 +5459,15 @@ function bindEvents() {
       currentMemberName = '';
       el.memberJoin.hidden = false;
       el.memberInfo.hidden = true;
+      if (el.memberRecoveryBox) el.memberRecoveryBox.hidden = true;
       el.ownerPanel.hidden = true;
       el.libraryMaintFold.hidden = true;
       el.myRequests.hidden = true;
+      if (el.probeSourcesBtn) el.probeSourcesBtn.hidden = siteRequiresAuth;
+      if (el.sourceManageFold) el.sourceManageFold.hidden = siteRequiresAuth;
       if (claimCard) claimCard.hidden = false;
       if (roleBadge) roleBadge.textContent = '';
+      paintSourceHealth();
       return;
     }
     el.memberJoin.hidden = true;
@@ -5315,14 +5479,19 @@ function bindEvents() {
     if (claimCard) claimCard.hidden = Boolean(me.isOwner);
     if (roleBadge) roleBadge.textContent = me.isOwner ? '已认证' : '';
     el.ownerPanel.hidden = !me.isOwner;
-    // Everything in the maintenance fold either deletes cloud objects or
-    // rewrites shared metadata, so it is the owner's. The server refuses these
-    // too — this only avoids showing buttons that would come back 403.
     el.libraryMaintFold.hidden = !me.isOwner;
+    if (el.probeSourcesBtn) el.probeSourcesBtn.hidden = !me.isOwner;
+    if (el.sourceManageFold) el.sourceManageFold.hidden = !me.isOwner;
     paintFavSyncState();
     flushFav().catch(() => {});
-    if (me.isOwner) paintOwnerPanel();
-    else paintMyRequests();
+    paintSourceHealth();
+    if (me.isOwner) {
+      if (el.memberRecoveryBox) el.memberRecoveryBox.hidden = true;
+      paintOwnerPanel();
+    } else {
+      paintMemberRecovery();
+      paintMyRequests();
+    }
   }
 
   /** "Did it save?" answered in one line. */
@@ -5542,25 +5711,34 @@ function bindEvents() {
         const sub = document.createElement('span');
         sub.className = 'sfile__sub';
         const seen = m.last_seen ? new Date(m.last_seen).toLocaleDateString() : '';
-        sub.textContent = `加入于 ${new Date(m.created_at).toLocaleDateString()}${seen ? ' · 最近 ' + seen : ''}`;
+        const invTag = m.invite_code ? ` · 码 ${m.invite_code}` : '';
+        sub.textContent = `加入于 ${new Date(m.created_at).toLocaleDateString()}${seen ? ' · 最近 ' + seen : ''}${invTag}`;
         meta.append(name, sub);
         row.append(meta);
         if (!m.is_owner) {
-          const copyLink = document.createElement('button');
-        copyLink.type = 'button';
-        copyLink.className = 'sfile__act';
-        copyLink.textContent = '链接';
-        copyLink.title = '复制直达邀请链接';
-        copyLink.addEventListener('click', async () => {
-          const shareUrl = `${location.origin}/?invite=${inv.code}`;
-          try {
-            await navigator.clipboard.writeText(shareUrl);
-            toast(`已复制邀请链接 · ${inv.code}`);
-          } catch {
-            toast(`邀请链接：${shareUrl}`);
-          }
-        });
-        const del = document.createElement('button');
+          const recBtn = document.createElement('button');
+          recBtn.type = 'button';
+          recBtn.className = 'sfile__act';
+          recBtn.textContent = '找回链接';
+          recBtn.title = '生成并复制该成员的跨设备直达找回链接';
+          recBtn.addEventListener('click', async () => {
+            recBtn.disabled = true;
+            try {
+              const res = await api.createMemberRecoveryLink(m.id);
+              const shareUrl = `${location.origin}/?invite=${res.recoveryCode}`;
+              try {
+                await navigator.clipboard.writeText(shareUrl);
+                toast(`已复制 ${m.name} 的找回链接（${res.recoveryCode}）`);
+              } catch {
+                toast(`找回码：${res.recoveryCode}`);
+              }
+            } catch (err) {
+              toast(err.message, 'error');
+            } finally {
+              recBtn.disabled = false;
+            }
+          });
+          const del = document.createElement('button');
           del.type = 'button';
           del.className = 'sfile__act sfile__act--danger';
           del.textContent = '移除';
@@ -5587,7 +5765,7 @@ function bindEvents() {
               del.disabled = false;
             }
           });
-          row.append(del);
+          row.append(recBtn, del);
         }
         el.memberList.append(row);
       }
@@ -5731,11 +5909,23 @@ function bindEvents() {
     try {
       const sp = new URLSearchParams(location.search);
       const qCode = (sp.get('invite') || sp.get('code') || '').trim().toUpperCase();
-      if (/^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(qCode)) return qCode;
-      const m = location.pathname.match(/^\/([A-Za-z0-9]{4}-[A-Za-z0-9]{4})\/?$/);
+      if (/^(?:REC-)?[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(qCode)) return qCode;
+      const m = location.pathname.match(/^\/((?:REC-)?[A-Za-z0-9]{4}-[A-Za-z0-9]{4})\/?$/);
       if (m) return m[1].toUpperCase();
     } catch {}
     return '';
+  };
+
+  const cleanTargetUrl = () => {
+    try {
+      const sp = new URLSearchParams(location.search);
+      sp.delete('invite');
+      sp.delete('code');
+      const qs = sp.toString();
+      return qs ? `/?${qs}` : '/';
+    } catch {
+      return '/';
+    }
   };
 
   const prefillInviteInputs = () => {
@@ -5753,29 +5943,30 @@ function bindEvents() {
   const cleanInviteLocation = () => {
     try {
       if (parseInviteFromLocation()) {
-        history.replaceState(null, '', '/');
+        history.replaceState(null, '', cleanTargetUrl());
       }
     } catch {}
   };
 
   async function gateSucceed() {
-    // Strip invite code from URL before reload so bookmarks/iOS A2HS save `/` cleanly.
+    // Strip invite code from URL while keeping shared ?song=/?playlist=/?q= deep-links intact.
+    const nextUrl = cleanTargetUrl();
     try { sessionStorage.removeItem('vane.pendingInvite'); } catch {}
     el.loginGate.hidden = true;
     syncMainStageLanyardActivity();
     if (parseInviteFromLocation()) {
-      location.replace('/');
+      location.replace(nextUrl);
     } else {
       location.reload();
     }
   }
   el.gateJoinBtn.addEventListener('click', async () => {
     const code = el.gateCode.value.trim().toUpperCase();
-    if (!code) { el.gateStatus.textContent = '请输入邀请码'; return; }
+    if (!code) { el.gateStatus.textContent = '请输入邀请码或个人找回码'; return; }
     el.gateJoinBtn.disabled = true;
     el.gateStatus.textContent = '加入中…';
     try {
-      await api.joinWithInvite(code, el.gateName.value.trim());
+      await api.joinWithInvite(code, el.gateName.value.trim(), el.gatePasskey?.value?.trim() || '');
       gateSucceed();
     } catch (err) {
       el.gateStatus.textContent = err.message;
@@ -5798,11 +5989,15 @@ function bindEvents() {
 
   el.joinBtn.addEventListener('click', async () => {
     const code = el.inviteCodeInput.value.trim().toUpperCase();
-    if (!code) { el.joinStatus.textContent = '请输入邀请码'; return; }
+    if (!code) { el.joinStatus.textContent = '请输入邀请码或个人找回码'; return; }
     el.joinBtn.disabled = true;
     el.joinStatus.textContent = '加入中…';
     try {
-      const member = await api.joinWithInvite(code, el.memberNameInput.value.trim());
+      const member = await api.joinWithInvite(
+        code,
+        el.memberNameInput.value.trim(),
+        el.memberPasskeyInput?.value?.trim() || ''
+      );
       try { sessionStorage.removeItem('vane.pendingInvite'); } catch {}
       cleanInviteLocation();
       if (el.loginGate) el.loginGate.hidden = true;
@@ -5830,6 +6025,76 @@ function bindEvents() {
       el.joinStatus.textContent = err.message;
     }
     el.joinBtn.disabled = false;
+  });
+
+  el.copyRecoveryBtn.addEventListener('click', async () => {
+    const code = el.memberRecoveryCode?.dataset?.code || el.memberRecoveryCode?.textContent || '';
+    if (!code || code.includes('•')) return;
+    try {
+      await navigator.clipboard.writeText(code);
+      toast(`已复制个人找回码 · ${code}`);
+    } catch {
+      toast(`个人找回码：${code}`);
+    }
+  });
+
+  el.saveMemberPinBtn.addEventListener('click', async () => {
+    const pin = el.memberPinInput?.value?.trim() || '';
+    el.saveMemberPinBtn.disabled = true;
+    try {
+      const res = await api.saveMemberRecovery({ passkey: pin });
+      el.memberPinInput.value = '';
+      el.memberPinInput.placeholder = res.hasPin ? '已启用重入暗号（留空保存可清除）' : '设置重入暗号（多人码防撞名）';
+      toast(res.hasPin ? '重入暗号已更新' : '重入暗号已清除');
+    } catch (err) {
+      toast(err.message, 'error');
+    } finally {
+      el.saveMemberPinBtn.disabled = false;
+    }
+  });
+
+  el.probeSourcesBtn.addEventListener('click', async () => {
+    el.probeSourcesBtn.disabled = true;
+    const prev = el.probeSourcesBtn.textContent;
+    el.probeSourcesBtn.textContent = '探测中…';
+    try {
+      const r = await api.sourcesProbe();
+      toast(r.bestNode ? `自动优选完成 · 当前最佳 ${r.bestNode}` : '探测完成');
+      paintSourceHealth();
+    } catch (err) {
+      toast(err.message, 'error');
+    } finally {
+      el.probeSourcesBtn.disabled = false;
+      el.probeSourcesBtn.textContent = prev || '测速优选';
+    }
+  });
+
+  el.addCustomSourceBtn.addEventListener('click', async () => {
+    const name = el.customSourceName?.value?.trim() || '';
+    const base = el.customSourceBase?.value?.trim() || '';
+    const style = el.customSourceStyle?.value || 'path';
+    const platforms = el.customSourcePlatforms?.value?.trim() || 'wy,tx,kg';
+    if (!base) { toast('请输入备用源接口基地址 https://...', 'error'); return; }
+    el.addCustomSourceBtn.disabled = true;
+    el.addCustomSourceBtn.textContent = '验证中…';
+    try {
+      const r = await api.sourcesAdd({ name, base, style, platforms });
+      el.customSourceName.value = '';
+      el.customSourceBase.value = '';
+      toast(`节点 ${r.name} 验证通过 (${r.verifiedMs || 0}ms) 并已自动启用`);
+      paintSourceHealth();
+    } catch (err) {
+      toast(err.message, 'error');
+    } finally {
+      el.addCustomSourceBtn.disabled = false;
+      el.addCustomSourceBtn.textContent = '验证并添加';
+    }
+  });
+
+  el.fault.addEventListener('click', () => {
+    if (el.fault.dataset.retry === 'true') {
+      engine.retryCurrentAlternate?.();
+    }
   });
 
   el.claimOwnerBtn.addEventListener('click', async () => {
@@ -5899,6 +6164,12 @@ function bindEvents() {
     api.setMemberToken('');
     toast('已退出');
     paintMembership();
+    if (siteRequiresAuth && el.loginGate) {
+      closeScrim(el.settingsScrim);
+      el.loginGate.hidden = false;
+      syncMainStageLanyardActivity();
+      if (el.gateStatus) el.gateStatus.textContent = '';
+    }
   });
 
   el.createInviteBtn.addEventListener('click', async () => {
@@ -7477,7 +7748,7 @@ async function boot() {
     raisePanel(true);
   }
 
-  const APP_BUILD_VER_EARLY = 'V172';
+  const APP_BUILD_VER_EARLY = 'V173';
   const verBadgeEarly = document.querySelector('#settingsScrim .vr');
   if (verBadgeEarly) {
     verBadgeEarly.textContent = `VANE · ${APP_BUILD_VER_EARLY}`;
@@ -7504,11 +7775,12 @@ async function boot() {
     showView('search');
     await runSearch();
   } else {
+    const keepSharedView = Boolean(sharedView && VIEWS.includes(sharedView));
     const restored = await restoreSession({ resolveAudio: hasSavedToken });
     if (restored === true || restored === 'cleared') {
-      showView('queue');
+      if (!keepSharedView) showView('queue');
     } else if (store.get().favorites.length) {
-      showView('library');
+      if (!keepSharedView) showView('library');
       showLibrarySection('fav');
       paintFavourites();
       paintContext();
@@ -7533,7 +7805,7 @@ async function boot() {
       paintFavourites();
       paintContext();
       paintReadout();
-      showView('queue');
+      if (!keepSharedView) showView('queue');
       if (hasSavedToken) {
         engine.playIndex(0, { autoplay: false }).catch(() => {});
       }
@@ -7558,6 +7830,7 @@ async function boot() {
 
   const applyHealth = (h) => {
     if (!h) return;
+    siteRequiresAuth = Boolean(h.authRequired);
     store.set({
       fallbackAvailable: h.fallbackConfigured !== false,
       libraryAvailable: Boolean(h.libraryConfigured),
@@ -7566,7 +7839,7 @@ async function boot() {
     const mustGate = Boolean(h.authRequired && !h.signedIn);
     el.loginGate.hidden = !mustGate;
     syncMainStageLanyardActivity();
-    if (!mustGate && /^\/[A-Za-z0-9]{4}-[A-Za-z0-9]{4}\/?$/.test(location.pathname)) {
+    if (!mustGate && /^(?:\/(?:REC-)?[A-Za-z0-9]{4}-[A-Za-z0-9]{4})\/?$/.test(location.pathname)) {
       try { history.replaceState(null, '', '/'); } catch {}
     }
     if (!mustGate && !hasSavedToken) {
@@ -7609,7 +7882,7 @@ async function boot() {
   // Look for library additions at launch and whenever the app comes back into
   // view. This calls /api/library, which is free — it reads D1, not the metered
   // upstream — so it can be done casually.
-  const APP_BUILD_VER = 'V172';
+  const APP_BUILD_VER = 'V173';
   const verBadge = document.querySelector('#settingsScrim .vr');
   if (verBadge) {
     verBadge.textContent = `VANE · ${APP_BUILD_VER}`;
@@ -7623,15 +7896,27 @@ async function boot() {
     });
   }
 
+  let lastForegroundSyncAt = 0;
   const checkLibraryNews = () => {
     if (!el.loginGate.hidden) return;
-    refreshCloudLibrary();
+    const nowMs = Date.now();
+    if (nowMs - lastForegroundSyncAt >= 20_000) {
+      lastForegroundSyncAt = nowMs;
+      refreshCloudLibrary();
+      if (api.memberToken()) flushFav().catch(() => {});
+    }
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.getRegistration().then((reg) => reg?.update()).catch(() => {});
     }
   };
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') checkLibraryNews();
+  });
+  window.addEventListener('online', () => {
+    checkLibraryNews();
+  });
+  window.addEventListener('offline', () => {
+    toast('网络已断开：本机离线曲目仍可正常播放', 'error');
   });
 
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
@@ -7651,7 +7936,7 @@ async function boot() {
       }
       location.reload();
     });
-    navigator.serviceWorker.register('/sw.js?v=v172', { updateViaCache: 'none' }).then((reg) => {
+    navigator.serviceWorker.register('/sw.js?v=v173', { updateViaCache: 'none' }).then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
   }

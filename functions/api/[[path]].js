@@ -201,11 +201,275 @@ const LX_POOL = [
   { name: 'yinyueku-gd', base: 'https://www.yinyueku.cn/api.php', key: '', style: 'gd', signHost: 'www.yinyueku.cn', platforms: ['wy', 'tx', 'kw', 'mg'], timeoutMs: 2600 },
 ];
 
-/** In-memory health tracker per Worker isolate so unresponsive nodes cool down for 45s. */
+/**
+ * HA Source Health Registry (L1 in-isolate Map + L2 D1 `source_health` & `custom_sources`).
+ * Tracks EWMA latency, success rate, exponential circuit-breaker cooldowns,
+ * and automatic background probing / dynamic promotion of faster nodes.
+ */
 const lxHealth = new Map();
+const PRIMARY_NODE_NAME = 'primary-chksz';
+let sourceTablesReady = false;
+let lastD1SourceSyncAt = 0;
+let lastAutoProbeAt = 0;
+let customSourcesCache = [];
+let activeAutoProbePromise = null;
+
+const getHealthRecord = (name) => lxHealth.get(name) || null;
+const isNodeOpen = (name, at = Date.now()) => {
+  const st = lxHealth.get(name);
+  return Boolean(st && (st.disabled || (st.failUntil && st.failUntil > at)));
+};
+
+function computeNodeScore(st, basePriority = 0) {
+  if (st?.disabled) return -1e9;
+  const total = (st?.successCount || 0) + (st?.failCount || 0);
+  if (!st || total === 0) return 85 - basePriority * 0.5;
+  const sr = ((st.successCount || 0) + 2) / (total + 2.5);
+  const ewma = Math.max(80, Math.min(8000, Number(st.ewmaMs) || 800));
+  const freshBonus = st.lastOkAt && Date.now() - st.lastOkAt < 600_000 && (st.consecutiveFail || 0) === 0 ? 12 : 0;
+  const score = sr * 120 - Math.min(60, ewma / 80) - (st.consecutiveFail || 0) * 35 + freshBonus - basePriority * 0.1;
+  return Math.round(score * 10) / 10;
+}
+
+function recordSourceSuccess(name, elapsedMs = 500, { basePriority = 0 } = {}) {
+  if (!name) return;
+  const now = Date.now();
+  const prev = lxHealth.get(name) || {
+    name,
+    ewmaMs: elapsedMs,
+    successCount: 0,
+    failCount: 0,
+    consecutiveFail: 0,
+    failUntil: 0,
+    lastOkAt: 0,
+    lastProbeAt: 0,
+    lastError: '',
+    disabled: false,
+  };
+  const ewmaMs = prev.successCount > 0 ? Math.round(prev.ewmaMs * 0.65 + elapsedMs * 0.35) : Math.round(elapsedMs);
+  const next = {
+    ...prev,
+    name,
+    ewmaMs,
+    successCount: (prev.successCount || 0) + 1,
+    consecutiveFail: 0,
+    failUntil: 0,
+    lastOkAt: now,
+    lastError: '',
+    updatedAt: now,
+  };
+  next.score = computeNodeScore(next, basePriority);
+  lxHealth.set(name, next);
+  return next;
+}
+
+function recordSourceFailure(name, errMsg = '', { basePriority = 0, authFail = false, minConsecutiveToTrip = 1 } = {}) {
+  if (!name) return;
+  const now = Date.now();
+  const prev = lxHealth.get(name) || {
+    name,
+    ewmaMs: 1800,
+    successCount: 0,
+    failCount: 0,
+    consecutiveFail: 0,
+    failUntil: 0,
+    lastOkAt: 0,
+    lastProbeAt: 0,
+    lastError: '',
+    disabled: false,
+  };
+  const consec = (prev.consecutiveFail || 0) + 1;
+  let failUntil = prev.failUntil || 0;
+  if (authFail) {
+    failUntil = Math.max(failUntil, now + 600_000);
+  } else if (consec >= minConsecutiveToTrip) {
+    const backoff = 180_000 * (2 ** Math.min(3, consec - minConsecutiveToTrip));
+    failUntil = Math.max(failUntil, now + backoff);
+  }
+  const next = {
+    ...prev,
+    name,
+    failCount: (prev.failCount || 0) + 1,
+    consecutiveFail: consec,
+    failUntil,
+    lastError: String(errMsg || '不可用').slice(0, 160),
+    updatedAt: now,
+  };
+  next.score = computeNodeScore(next, basePriority);
+  lxHealth.set(name, next);
+  return next;
+}
+
+function recordSourceLatencyPenalty(name, observedMs = 1500, basePriority = 0) {
+  const prev = lxHealth.get(name);
+  const now = Date.now();
+  const next = {
+    name,
+    ewmaMs: Math.round(Math.max(Number(prev?.ewmaMs) || 800, observedMs)),
+    successCount: prev?.successCount || 0,
+    failCount: prev?.failCount || 0,
+    consecutiveFail: prev?.consecutiveFail || 0,
+    failUntil: prev?.failUntil || 0,
+    lastOkAt: prev?.lastOkAt || 0,
+    lastProbeAt: prev?.lastProbeAt || 0,
+    lastError: prev?.lastError || '',
+    disabled: Boolean(prev?.disabled),
+    updatedAt: now,
+  };
+  next.score = computeNodeScore(next, basePriority);
+  lxHealth.set(name, next);
+}
+
+async function ensureSourceTables(env) {
+  if (!env?.DB || sourceTablesReady) return Boolean(env?.DB);
+  try {
+    await env.DB.prepare(
+      `CREATE TABLE IF NOT EXISTS source_health (
+         name TEXT PRIMARY KEY,
+         score REAL NOT NULL DEFAULT 100,
+         ewma_ms REAL NOT NULL DEFAULT 800,
+         success_count INTEGER NOT NULL DEFAULT 0,
+         fail_count INTEGER NOT NULL DEFAULT 0,
+         consecutive_fail INTEGER NOT NULL DEFAULT 0,
+         cooldown_until INTEGER NOT NULL DEFAULT 0,
+         last_ok_at INTEGER NOT NULL DEFAULT 0,
+         last_probe_at INTEGER NOT NULL DEFAULT 0,
+         last_error TEXT NOT NULL DEFAULT '',
+         disabled INTEGER NOT NULL DEFAULT 0,
+         updated_at INTEGER NOT NULL DEFAULT 0
+       )`
+    ).run();
+    await env.DB.prepare(
+      `CREATE TABLE IF NOT EXISTS custom_sources (
+         name TEXT PRIMARY KEY,
+         base TEXT NOT NULL,
+         api_key TEXT NOT NULL DEFAULT '',
+         style TEXT NOT NULL DEFAULT 'path',
+         platforms TEXT NOT NULL DEFAULT 'wy,tx,kg',
+         priority INTEGER NOT NULL DEFAULT 100,
+         enabled INTEGER NOT NULL DEFAULT 1,
+         created_at INTEGER NOT NULL
+       )`
+    ).run();
+    sourceTablesReady = true;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function syncSourceStateFromDb(env, { force = false } = {}) {
+  if (!env?.DB) return;
+  const now = Date.now();
+  if (!force && lastD1SourceSyncAt && now - lastD1SourceSyncAt < 45_000) return;
+  lastD1SourceSyncAt = now;
+  try {
+    await ensureSourceTables(env);
+    const [hRes, cRes] = await Promise.all([
+      env.DB.prepare('SELECT * FROM source_health').all().catch(() => null),
+      env.DB.prepare('SELECT * FROM custom_sources WHERE enabled = 1 ORDER BY priority DESC, created_at ASC').all().catch(() => null),
+    ]);
+    for (const row of hRes?.results || []) {
+      if (!row?.name) continue;
+      const mem = lxHealth.get(row.name);
+      if (!mem || Number(row.updated_at || 0) >= Number(mem.updatedAt || 0)) {
+        lxHealth.set(row.name, {
+          name: row.name,
+          score: Number(row.score ?? 100),
+          ewmaMs: Number(row.ewma_ms ?? 800),
+          successCount: Number(row.success_count ?? 0),
+          failCount: Number(row.fail_count ?? 0),
+          consecutiveFail: Number(row.consecutive_fail ?? 0),
+          failUntil: Number(row.cooldown_until ?? 0),
+          lastOkAt: Number(row.last_ok_at ?? 0),
+          lastProbeAt: Number(row.last_probe_at ?? 0),
+          lastError: String(row.last_error || ''),
+          disabled: Boolean(row.disabled),
+          updatedAt: Number(row.updated_at ?? 0),
+        });
+      }
+      if (Number(row.last_probe_at || 0) > lastAutoProbeAt) {
+        lastAutoProbeAt = Number(row.last_probe_at || 0);
+      }
+    }
+    if (Array.isArray(cRes?.results)) {
+      customSourcesCache = cRes.results
+        .filter((r) => r?.name && r?.base)
+        .map((r) => ({
+          name: String(r.name),
+          base: String(r.base).replace(/\/+$/, ''),
+          key: String(r.api_key || ''),
+          style: String(r.style || 'path').toLowerCase(),
+          platforms: String(r.platforms || 'wy,tx,kg')
+            .split(',')
+            .map((p) => p.trim())
+            .filter(Boolean),
+          timeoutMs: 3200,
+          custom: true,
+          priority: Number(r.priority ?? 100),
+        }));
+    }
+  } catch {
+    /* keep isolate memory fallback */
+  }
+}
+
+async function persistSourceStates(env, names) {
+  if (!env?.DB || !names?.length) return;
+  try {
+    await ensureSourceTables(env);
+    const stmts = [];
+    for (const n of new Set(names)) {
+      const st = lxHealth.get(n);
+      if (!st) continue;
+      stmts.push(
+        env.DB.prepare(
+          `INSERT INTO source_health
+             (name, score, ewma_ms, success_count, fail_count, consecutive_fail, cooldown_until, last_ok_at, last_probe_at, last_error, disabled, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(name) DO UPDATE SET
+             score = excluded.score,
+             ewma_ms = excluded.ewma_ms,
+             success_count = excluded.success_count,
+             fail_count = excluded.fail_count,
+             consecutive_fail = excluded.consecutive_fail,
+             cooldown_until = excluded.cooldown_until,
+             last_ok_at = MAX(source_health.last_ok_at, excluded.last_ok_at),
+             last_probe_at = MAX(source_health.last_probe_at, excluded.last_probe_at),
+             last_error = excluded.last_error,
+             disabled = excluded.disabled,
+             updated_at = excluded.updated_at`
+        ).bind(
+          st.name,
+          Number(st.score ?? 100),
+          Number(st.ewmaMs ?? 800),
+          Number(st.successCount ?? 0),
+          Number(st.failCount ?? 0),
+          Number(st.consecutiveFail ?? 0),
+          Number(st.failUntil ?? 0),
+          Number(st.lastOkAt ?? 0),
+          Number(st.lastProbeAt ?? 0),
+          String(st.lastError || '').slice(0, 160),
+          st.disabled ? 1 : 0,
+          Number(st.updatedAt || Date.now())
+        )
+      );
+    }
+    for (let i = 0; i < stmts.length; i += 50) {
+      await env.DB.batch(stmts.slice(i, i + 50));
+    }
+  } catch {
+    /* ignore D1 persist error in tests */
+  }
+}
+
+const isPrimaryCircuitOpen = () => isNodeOpen(PRIMARY_NODE_NAME);
 
 function lxPool(env = {}) {
   const pool = [];
+  if (customSourcesCache.length) {
+    pool.push(...customSourcesCache);
+  }
   if (env.LX_API_URL && env.LX_API_KEY) {
     pool.push({
       name: 'custom',
@@ -223,6 +487,17 @@ function lxPool(env = {}) {
     pool.push(...LX_POOL);
   }
   return pool;
+}
+
+function getRankedHealthyMetingEndpoints() {
+  const builtin = [
+    { name: 'meting-pentsuo', base: 'https://music.pentsuo.com/api' },
+    { name: 'meting-injahow', base: 'https://api.injahow.cn/meting' },
+    { name: 'meting-duanjinglin', base: 'https://music.duanjinglin.com/api' },
+  ];
+  const healthy = builtin.filter((m) => !isNodeOpen(m.name));
+  if (!healthy.length) return builtin;
+  return healthy.sort((a, b) => computeNodeScore(getHealthRecord(b.name)) - computeNodeScore(getHealthRecord(a.name)));
 }
 
 const lxConfigured = (env) => lxPool(env).length > 0;
@@ -703,12 +978,14 @@ async function resolveCrossSourceUrl(keyword, quality = '320k', signal, targetDu
   }
 
   if (wyId) {
-    const u1 = await fetchGdApiUrl('netease', wyId, quality, signal).catch(() => '');
-    if (u1) return { url: u1, cover, matchedId: wyId, duration: matchedDuration };
-    const u2 = await fetchMetingUrl('https://music.pentsuo.com/api', 'netease', wyId, quality, signal).catch(() => '');
-    if (u2) return { url: u2, cover, matchedId: wyId, duration: matchedDuration };
-    const u3 = await fetchMetingUrl('https://music.duanjinglin.com/api', 'netease', wyId, quality, signal).catch(() => '');
-    if (u3) return { url: u3, cover, matchedId: wyId, duration: matchedDuration };
+    if (!isNodeOpen('gd-api')) {
+      const u1 = await fetchGdApiUrl('netease', wyId, quality, signal).catch(() => '');
+      if (u1) return { url: u1, cover, matchedId: wyId, duration: matchedDuration };
+    }
+    for (const mNode of getRankedHealthyMetingEndpoints()) {
+      const uM = await fetchMetingUrl(mNode.base, 'netease', wyId, quality, signal).catch(() => '');
+      if (uM) return { url: uM, cover, matchedId: wyId, duration: matchedDuration };
+    }
   }
 
   const gdTxList = await fetchGdSearch('qq', q, 3, 0, signal).catch(() => null);
@@ -749,12 +1026,14 @@ async function resolveCrossSourceUrl(keyword, quality = '320k', signal, targetDu
     txMid = bare(qqCandidate.id);
     cover = cover || qqCandidate.cover || '';
     const txDur = Number(qqCandidate.duration) || matchedDuration || null;
-    const uTx = await fetchGdApiUrl('tencent', txMid, quality, signal).catch(() => '');
-    if (uTx) return { url: uTx, cover, matchedId: `qq:${txMid}`, duration: txDur };
-    const uMetingTx = await fetchMetingUrl('https://music.pentsuo.com/api', 'tencent', txMid, quality, signal).catch(() => '');
-    if (uMetingTx) return { url: uMetingTx, cover, matchedId: `qq:${txMid}`, duration: txDur };
-    const uDuanTx = await fetchMetingUrl('https://music.duanjinglin.com/api', 'tencent', txMid, quality, signal).catch(() => '');
-    if (uDuanTx) return { url: uDuanTx, cover, matchedId: `qq:${txMid}`, duration: txDur };
+    if (!isNodeOpen('gd-api')) {
+      const uTx = await fetchGdApiUrl('tencent', txMid, quality, signal).catch(() => '');
+      if (uTx) return { url: uTx, cover, matchedId: `qq:${txMid}`, duration: txDur };
+    }
+    for (const mNode of getRankedHealthyMetingEndpoints()) {
+      const uMetingTx = await fetchMetingUrl(mNode.base, 'tencent', txMid, quality, signal).catch(() => '');
+      if (uMetingTx) return { url: uMetingTx, cover, matchedId: `qq:${txMid}`, duration: txDur };
+    }
   }
 
   const kgCandidate = pickScoredCandidate(await fetchKgSearchDirect(q, 5, 0, signal).catch(() => null));
@@ -781,10 +1060,14 @@ async function resolveCrossSourceUrl(keyword, quality = '320k', signal, targetDu
 async function fetchQqSongDirectInfo(songMid, quality, signal, hintMeta = null) {
   const { realSource, realId, mirrored } = unwrapMirroredId(songMid);
   if (mirrored && realSource === '163') {
-    const u1 = await fetchGdApiUrl('netease', realId, quality, signal).catch(() => '');
-    if (u1) return { url: u1, matchedId: realId };
-    const u2 = await fetchMetingUrl('https://music.pentsuo.com/api', 'netease', realId, quality, signal).catch(() => '');
-    if (u2) return { url: u2, matchedId: realId };
+    if (!isNodeOpen('gd-api')) {
+      const u1 = await fetchGdApiUrl('netease', realId, quality, signal).catch(() => '');
+      if (u1) return { url: u1, matchedId: realId };
+    }
+    for (const mNode of getRankedHealthyMetingEndpoints()) {
+      const u2 = await fetchMetingUrl(mNode.base, 'netease', realId, quality, signal).catch(() => '');
+      if (u2) return { url: u2, matchedId: realId };
+    }
   }
 
   const mid = realId || bare(songMid);
@@ -859,10 +1142,14 @@ async function fetchQqSongDirectInfo(songMid, quality, signal, hintMeta = null) 
   const std = await tryVkey('').catch(() => '');
   if (std) return { url: std };
 
-  const gdUrl = await fetchGdApiUrl('tencent', mid, quality, signal).catch(() => '');
-  if (gdUrl) return { url: gdUrl };
-  const metingUrl = await fetchMetingUrl('https://music.pentsuo.com/api', 'tencent', mid, quality, signal).catch(() => '');
-  if (metingUrl) return { url: metingUrl };
+  if (!isNodeOpen('gd-api')) {
+    const gdUrl = await fetchGdApiUrl('tencent', mid, quality, signal).catch(() => '');
+    if (gdUrl) return { url: gdUrl };
+  }
+  for (const mNode of getRankedHealthyMetingEndpoints()) {
+    const metingUrl = await fetchMetingUrl(mNode.base, 'tencent', mid, quality, signal).catch(() => '');
+    if (metingUrl) return { url: metingUrl };
+  }
 
   return null;
 }
@@ -1011,8 +1298,9 @@ async function fetchKgSongDirectInfo(hash, signal, hintMeta = null, quality = '3
   return null;
 }
 
-/** Ask one backend for a url. Throws on failure so the caller can try the next. */
-async function askLxBackend(backend, src, songId, quality, callerSignal, hintMeta = null) {
+/** Ask one backend for a url. When `opts.directOnly` is true, tests only the backend itself for accurate scoring. */
+async function askLxBackend(backend, src, songId, quality, callerSignal, hintMeta = null, opts = {}) {
+  const directOnly = Boolean(opts?.directOnly);
   if (Array.isArray(backend.platforms) && !backend.platforms.includes(src)) {
     throw new Error(`${backend.name} 不支持来源 ${src}`);
   }
@@ -1081,9 +1369,14 @@ async function askLxBackend(backend, src, songId, quality, callerSignal, hintMet
         // (`{"detail":"Invalid request."}`), automatically fail over to the
         // public developer API node `music-api.gdstudio.xyz`.
         if (!res.ok) {
-          if (!parsedHost.startsWith('music-api.')) {
-            const fb = await fetchGdBr('https://music-api.gdstudio.xyz/api.php', 'music.gdstudio.xyz', br, s2025).catch(() => null);
-            if (fb?.ok) res = fb;
+          if (!directOnly) {
+            if (!parsedHost.startsWith('music-api.')) {
+              const fb = await fetchGdBr('https://music-api.gdstudio.xyz/api.php', 'music.gdstudio.xyz', br, s2025).catch(() => null);
+              if (fb?.ok) res = fb;
+            } else if (res.status === 401 || res.status === 403) {
+              const fb = await fetchGdBr(backend.base, signHost, br, '').catch(() => null);
+              if (fb?.ok) res = fb;
+            }
           } else if (res.status === 401 || res.status === 403) {
             const fb = await fetchGdBr(backend.base, signHost, br, '').catch(() => null);
             if (fb?.ok) res = fb;
@@ -1163,12 +1456,17 @@ async function askLxBackend(backend, src, songId, quality, callerSignal, hintMet
         ncmErr = err;
       }
 
-      // If any NCM node (ncm-yiyuzhang, ncm-yybb, ncm-viniport) timed out or returned
-      // empty/5xx from overseas Worker IPs, fail over to gd-api (~543ms) -> meting-pentsuo (~918ms).
-      const gdFallback = await fetchGdApiUrl('netease', songId, quality, signal).catch(() => '');
-      if (gdFallback) return gdFallback;
-      const metingFallback = await fetchMetingUrl('https://music.pentsuo.com/api', 'netease', songId, quality, signal).catch(() => '');
-      if (metingFallback) return metingFallback;
+      // If an NCM node timed out or returned empty/5xx from overseas Worker IPs:
+      // In directOnly mode (used by resolveViaLx & auto-probe), fail fast so this node's
+      // real health/latency is scored honestly without waiting on another mirror.
+      if (!directOnly) {
+        const gdFallback = await fetchGdApiUrl('netease', songId, quality, signal).catch(() => '');
+        if (gdFallback) return gdFallback;
+        for (const mNode of getRankedHealthyMetingEndpoints()) {
+          const metingFallback = await fetchMetingUrl(mNode.base, 'netease', songId, quality, signal).catch(() => '');
+          if (metingFallback) return metingFallback;
+        }
+      }
 
       if (ncmErr) throw ncmErr;
       throw new Error(`${backend.name} 没有返回完整音源`);
@@ -1216,11 +1514,15 @@ async function askLxBackend(backend, src, songId, quality, callerSignal, hintMet
       } finally {
         sub.cleanup();
       }
-      const gdSrc = thSrc === 'qq' ? 'tencent' : thSrc;
-      const gdFallback = await fetchGdApiUrl(gdSrc, songId, quality, signal).catch(() => '');
-      if (gdFallback) return gdFallback;
-      const metingFallback = await fetchMetingUrl('https://music.pentsuo.com/api', gdSrc, songId, quality, signal).catch(() => '');
-      if (metingFallback) return metingFallback;
+      if (!directOnly) {
+        const gdSrc = thSrc === 'qq' ? 'tencent' : thSrc;
+        const gdFallback = await fetchGdApiUrl(gdSrc, songId, quality, signal).catch(() => '');
+        if (gdFallback) return gdFallback;
+        for (const mNode of getRankedHealthyMetingEndpoints()) {
+          const metingFallback = await fetchMetingUrl(mNode.base, gdSrc, songId, quality, signal).catch(() => '');
+          if (metingFallback) return metingFallback;
+        }
+      }
       throw new Error(`${backend.name} 没有返回地址`);
     }
 
@@ -1248,11 +1550,13 @@ async function askLxBackend(backend, src, songId, quality, callerSignal, hintMet
         throw new Error(`${backend.name} 重定向到无效地址`);
       }
       if (!res.ok) {
-        const gdFallback = await fetchGdApiUrl(srv, songId, quality, signal).catch(() => '');
-        if (gdFallback) return gdFallback;
-        if (!backend.base.includes('pentsuo.com')) {
-          const pentsuoFallback = await fetchMetingUrl('https://music.pentsuo.com/api', srv, songId, quality, signal).catch(() => '');
-          if (pentsuoFallback) return pentsuoFallback;
+        if (!directOnly) {
+          const gdFallback = await fetchGdApiUrl(srv, songId, quality, signal).catch(() => '');
+          if (gdFallback) return gdFallback;
+          if (!backend.base.includes('pentsuo.com') && !isNodeOpen('meting-pentsuo')) {
+            const pentsuoFallback = await fetchMetingUrl('https://music.pentsuo.com/api', srv, songId, quality, signal).catch(() => '');
+            if (pentsuoFallback) return pentsuoFallback;
+          }
         }
         throw new Error(`${backend.name} 返回 ${res.status}`);
       }
@@ -1321,9 +1625,8 @@ async function askLxBackend(backend, src, songId, quality, callerSignal, hintMet
       );
     }
 
-    // If a community path server (e.g. huibq on Render) is sleeping/503, fail over
-    // to gd-api / kg-direct so the user's request still succeeds.
-    if (!res.ok) {
+    // If a community path server (e.g. huibq on Render) is sleeping/503:
+    if (!res.ok && !directOnly) {
       if (src === 'kg') {
         const kgInfo = await fetchKgSongDirectInfo(songId, signal, hintMeta, quality).catch(() => null);
         if (kgInfo?.url) return kgInfo.url;
@@ -1350,11 +1653,231 @@ async function askLxBackend(backend, src, songId, quality, callerSignal, hintMet
 }
 
 /**
- * Resolve a playback url through the fallback pool.
- * Supports native IDs (`36990266`, `qq:0039MnYb0qxYhV`, `kg:64A02D...`) as well
- * as cross-source mirrored QQ IDs (`qq:wy_36990266`, `qq:kg_64A02D...`).
+ * Probe enabled nodes in parallel against platform tracks and update D1 health scores,
+ * automatically cooling unresponsive nodes and promoting faster/healthier ones.
  */
-async function resolveViaLx(env, origin, id, level, signal, startAt = 0, hintMeta = null) {
+async function runPoolHealthProbe(env, { reason = 'auto', signal, includePrimary = true } = {}) {
+  if (env?.DB) await syncSourceStateFromDb(env, { force: true });
+  const pool = lxPool(env);
+  const DEFAULT_TEST_BY_SRC = {
+    wy: '36990266',
+    tx: '0039MnYb0qxYhV',
+    kg: '64A02D156E84471E2C8E8279F0A921A3',
+  };
+  const now = Date.now();
+  const touched = [];
+
+  const tasks = pool.map(async (backend, idx) => {
+    const st = lxHealth.get(backend.name);
+    if (st?.disabled) {
+      return { name: backend.name, style: backend.style, skipped: true, disabled: true };
+    }
+    const targetSrc = Array.isArray(backend.platforms) && backend.platforms.length ? backend.platforms[0] : 'wy';
+    const targetId = DEFAULT_TEST_BY_SRC[targetSrc] || '36990266';
+    const started = Date.now();
+    try {
+      const url = await askLxBackend(
+        backend,
+        targetSrc,
+        targetId,
+        '320k',
+        signal,
+        targetSrc === 'kg' || targetSrc === 'tx' ? { name: '晴天', artist: '周杰伦' } : null,
+        { directOnly: true }
+      );
+      const ms = Math.max(1, Date.now() - started);
+      const next = recordSourceSuccess(backend.name, ms, { basePriority: idx });
+      next.lastProbeAt = now;
+      touched.push(backend.name);
+      return { name: backend.name, style: backend.style, ok: true, ms, score: next.score, url: url.slice(0, 60) + '…' };
+    } catch (err) {
+      const next = recordSourceFailure(backend.name, err?.message || '探针失败', { basePriority: idx });
+      next.lastProbeAt = now;
+      touched.push(backend.name);
+      return { name: backend.name, style: backend.style, ok: false, ms: Date.now() - started, score: next.score, error: err?.message || '不可用' };
+    }
+  });
+
+  if (includePrimary && env?.MUSIC_API_KEY) {
+    tasks.push(
+      (async () => {
+        const started = Date.now();
+        const sub = withBackendTimeout(signal, 2500);
+        try {
+          await getJson(env, '/163_search', { keyword: 'test', limit: 1 }, sub.signal);
+          const ms = Math.max(1, Date.now() - started);
+          const next = recordSourceSuccess(PRIMARY_NODE_NAME, ms);
+          next.lastProbeAt = now;
+          touched.push(PRIMARY_NODE_NAME);
+          return { name: PRIMARY_NODE_NAME, style: 'primary', ok: true, ms, score: next.score };
+        } catch (err) {
+          const authFail = err?.upstreamCode === 401 || err?.upstreamCode === 403;
+          const next = recordSourceFailure(PRIMARY_NODE_NAME, err?.message || '主源不可用', {
+            authFail,
+            minConsecutiveToTrip: 2,
+          });
+          next.lastProbeAt = now;
+          touched.push(PRIMARY_NODE_NAME);
+          return { name: PRIMARY_NODE_NAME, style: 'primary', ok: false, ms: Date.now() - started, score: next.score, error: err?.message };
+        } finally {
+          sub.cleanup();
+        }
+      })()
+    );
+  }
+
+  const results = await Promise.all(tasks);
+  lastAutoProbeAt = now;
+  await persistSourceStates(env, touched);
+  const alive = results.filter((r) => r.ok && r.name !== PRIMARY_NODE_NAME).sort((a, b) => (b.score - a.score) || (a.ms - b.ms));
+  return {
+    reason,
+    probedAt: now,
+    bestNode: alive[0]?.name || null,
+    results,
+  };
+}
+
+function maybeAutoProbePool(env, waitUntil, { reason = 'auto', minIntervalMs = 300_000 } = {}) {
+  if (!env?.DB || typeof waitUntil !== 'function') return;
+  const now = Date.now();
+  if (activeAutoProbePromise || (lastAutoProbeAt && now - lastAutoProbeAt < minIntervalMs)) return;
+  lastAutoProbeAt = now;
+  activeAutoProbePromise = runPoolHealthProbe(env, { reason, includePrimary: Boolean(env.MUSIC_API_KEY) })
+    .catch(() => null)
+    .finally(() => {
+      activeAutoProbePromise = null;
+    });
+  waitUntil(activeAutoProbePromise);
+}
+
+/**
+ * Staggered hedged resolution for the top healthy nodes followed by wave-of-3 parallel failover.
+ * - Starts candidate #0 immediately.
+ * - If candidate #0 resolves OR fails cleanly quickly, finishes or advances immediately (deterministic fast path).
+ * - If candidate #0 stalls past `650ms` (`startAt === 0`), launches #1 in parallel (and #2 at `1400ms`),
+ *   canceling slower peers immediately once a valid audio URL arrives and updating EWMA/score rankings.
+ */
+async function raceHealthyBatch(batch, src, songId, quality, signal, hintMeta, baseIndexByName, { staggered = true } = {}) {
+  if (!batch.length) return { winner: null, tried: [], errors: [], touched: [] };
+  if (batch.length === 1) {
+    const b = batch[0];
+    const started = Date.now();
+    try {
+      const url = await askLxBackend(b, src, songId, quality, signal, hintMeta, { directOnly: true });
+      const ms = Math.max(1, Date.now() - started);
+      recordSourceSuccess(b.name, ms, { basePriority: baseIndexByName.get(b.name) ?? 0 });
+      return { winner: { backend: b, url, ms }, tried: [], errors: [], touched: [b.name] };
+    } catch (err) {
+      if (signal?.aborted && err?.name === 'AbortError') throw err;
+      recordSourceFailure(b.name, err.message, { basePriority: baseIndexByName.get(b.name) ?? 0 });
+      return { winner: null, tried: [`${b.name} ${err.message}`], errors: [err], touched: [b.name] };
+    }
+  }
+
+  return new Promise((resolve, reject) => {
+    const raceAc = new AbortController();
+    const relayParentAbort = () => raceAc.abort();
+    signal?.addEventListener('abort', relayParentAbort, { once: true });
+
+    let settled = false;
+    let completed = 0;
+    let startedCount = 0;
+    const tried = [];
+    const errors = [];
+    const touched = [];
+    const startTimes = new Map();
+    const timers = [];
+
+    const cleanupAll = () => {
+      for (const t of timers) clearTimeout(t);
+      timers.length = 0;
+      signal?.removeEventListener('abort', relayParentAbort);
+    };
+
+    const maybeFinish = () => {
+      if (settled) return;
+      if (signal?.aborted) {
+        settled = true;
+        cleanupAll();
+        reject(new DOMException('Aborted', 'AbortError'));
+        return;
+      }
+      if (completed === batch.length) {
+        settled = true;
+        cleanupAll();
+        resolve({ winner: null, tried, errors, touched });
+      }
+    };
+
+    const launch = (idx) => {
+      if (settled || idx >= batch.length || startTimes.has(idx)) return;
+      const b = batch[idx];
+      const t0 = Date.now();
+      startTimes.set(idx, t0);
+      startedCount += 1;
+
+      askLxBackend(b, src, songId, quality, raceAc.signal, hintMeta, { directOnly: true })
+        .then((url) => {
+          if (settled || !url) return;
+          settled = true;
+          const winMs = Math.max(1, Date.now() - t0);
+          recordSourceSuccess(b.name, winMs, { basePriority: baseIndexByName.get(b.name) ?? 0 });
+          touched.push(b.name);
+          // Any earlier candidate that hung longer than the winner's elapsed duration gets a mild latency
+          // adjustment so the faster winner promotes above it on subsequent requests.
+          for (const [prevIdx, prevStart] of startTimes.entries()) {
+            if (prevIdx !== idx) {
+              const slowElapsed = Date.now() - prevStart;
+              if (slowElapsed > winMs + 150) {
+                const peer = batch[prevIdx];
+                recordSourceLatencyPenalty(peer.name, slowElapsed + 300, baseIndexByName.get(peer.name) ?? 0);
+                touched.push(peer.name);
+              }
+            }
+          }
+          cleanupAll();
+          raceAc.abort();
+          resolve({ winner: { backend: b, url, ms: winMs }, tried, errors, touched });
+        })
+        .catch((err) => {
+          if (settled) return;
+          if (signal?.aborted) {
+            completed += 1;
+            maybeFinish();
+            return;
+          }
+          recordSourceFailure(b.name, err.message, { basePriority: baseIndexByName.get(b.name) ?? 0 });
+          touched.push(b.name);
+          tried.push(`${b.name} ${err.message}`);
+          errors.push(err);
+          completed += 1;
+          // If an early staggered probe failed rapidly (<650ms), trigger the next peer immediately without waiting!
+          if (staggered && startedCount < batch.length) {
+            launch(startedCount);
+          }
+          maybeFinish();
+        });
+    };
+
+    if (!staggered) {
+      for (let i = 0; i < batch.length; i++) launch(i);
+    } else {
+      launch(0);
+      if (batch.length >= 2) timers.push(setTimeout(() => launch(1), 650));
+      if (batch.length >= 3) timers.push(setTimeout(() => launch(2), 1400));
+    }
+  });
+}
+
+/**
+ * Resolve a playback url through the fallback pool.
+ * Supports native IDs (`36990266`, `qq:0039MnYb0qxYhV`, `kg:64A02D...`),
+ * cross-source mirrored QQ IDs (`qq:wy_36990266`, `qq:kg_64A02D...`),
+ * dynamic D1 score ranking, staggered hedged failover, and auto-probe scheduling.
+ */
+async function resolveViaLx(env, origin, id, level, signal, startAt = 0, hintMeta = null, opts = {}) {
+  if (env?.DB) await syncSourceStateFromDb(env).catch(() => {});
   const pool = lxPool(env);
   if (!pool.length) throw new Error('未配置备用源');
 
@@ -1390,11 +1913,13 @@ async function resolveViaLx(env, origin, id, level, signal, startAt = 0, hintMet
   }
 
   const compatible = pool.filter((b) => !Array.isArray(b.platforms) || b.platforms.includes(src));
-  const candidates = compatible.length ? compatible : pool;
+  const candidates = (compatible.length ? compatible : pool).filter((b) => !getHealthRecord(b.name)?.disabled);
+  const activePool = candidates.length ? candidates : compatible.length ? compatible : pool;
 
+  const baseIndexByName = new Map(activePool.map((b, i) => [b.name, i]));
   const rotated = [];
-  for (let i = 0; i < candidates.length; i++) {
-    rotated.push(candidates[(startAt + i) % candidates.length]);
+  for (let i = 0; i < activePool.length; i++) {
+    rotated.push(activePool[(startAt + i) % activePool.length]);
   }
   const now = Date.now();
   const healthy = [];
@@ -1404,36 +1929,91 @@ async function resolveViaLx(env, origin, id, level, signal, startAt = 0, hintMet
     if (state && state.failUntil > now) cooling.push(b);
     else healthy.push(b);
   }
-  const ordered = [...healthy, ...cooling];
+  // When startAt === 0, automatically rank healthy nodes by live HA score (success rate & EWMA latency),
+  // promoting healthier/faster nodes while preserving base order on equal scores.
+  if (startAt === 0 && healthy.length > 1) {
+    healthy.sort((a, b) => {
+      const sa = computeNodeScore(getHealthRecord(a.name), baseIndexByName.get(a.name) ?? 0);
+      const sb = computeNodeScore(getHealthRecord(b.name), baseIndexByName.get(b.name) ?? 0);
+      return sb - sa;
+    });
+  }
+  cooling.sort((a, b) => (getHealthRecord(a.name)?.failUntil || 0) - (getHealthRecord(b.name)?.failUntil || 0));
 
-  let lastErr;
   const tried = [];
-  for (const backend of ordered) {
+  const touched = [];
+  let lastErr;
+
+  const finishWin = (winner) => {
+    if (opts?.waitUntil) {
+      if (touched.length) opts.waitUntil(persistSourceStates(env, touched));
+      if (tried.length || winner.ms > 2200) {
+        maybeAutoProbePool(env, opts.waitUntil, { reason: tried.length ? 'degraded' : 'slow' });
+      }
+    }
+    const url = winner.url;
+    return {
+      id,
+      rawUrl: url,
+      url: url.startsWith('http://') ? `${origin}/api/stream?url=${encodeURIComponent(url)}` : https(url),
+      name: hintMeta?.name || null,
+      artist: hintMeta?.artist || null,
+      album: null,
+      cover: null,
+      source: 'LX',
+      level: quality === 'flac24bit' ? 'hires' : quality === 'flac' ? 'lossless' : quality === '320k' ? 'exhigh' : 'standard',
+      levelLabel: `${quality.toUpperCase()} · ${winner.backend.name}`,
+      duration: null,
+      lyric: '',
+      via: 'lx',
+      backend: winner.backend.name,
+      elapsedMs: winner.ms,
+    };
+  };
+
+  if (healthy.length) {
+    const firstWave = healthy.slice(0, startAt > 0 ? 1 : 3);
+    const r1 = await raceHealthyBatch(firstWave, src, songId, quality, signal, hintMeta, baseIndexByName, {
+      staggered: startAt === 0,
+    });
+    tried.push(...r1.tried);
+    touched.push(...r1.touched);
+    if (r1.errors.length) lastErr = r1.errors[r1.errors.length - 1];
+    if (r1.winner) return finishWin(r1.winner);
+
+    const restHealthy = healthy.slice(firstWave.length);
+    for (let i = 0; i < restHealthy.length; i += 3) {
+      const wave = restHealthy.slice(i, i + 3);
+      const rw = await raceHealthyBatch(wave, src, songId, quality, signal, hintMeta, baseIndexByName, {
+        staggered: false,
+      });
+      tried.push(...rw.tried);
+      touched.push(...rw.touched);
+      if (rw.errors.length) lastErr = rw.errors[rw.errors.length - 1];
+      if (rw.winner) return finishWin(rw.winner);
+    }
+  }
+
+  for (const backend of cooling) {
+    const t0 = Date.now();
     try {
-      const url = await askLxBackend(backend, src, songId, quality, signal, hintMeta);
-      lxHealth.set(backend.name, { failUntil: 0, lastOkAt: Date.now() });
-      return {
-        id,
-        rawUrl: url,
-        url: url.startsWith('http://') ? `${origin}/api/stream?url=${encodeURIComponent(url)}` : https(url),
-        name: hintMeta?.name || null,
-        artist: hintMeta?.artist || null,
-        album: null,
-        cover: null,
-        source: 'LX',
-        level: quality === 'flac24bit' ? 'hires' : quality === 'flac' ? 'lossless' : quality === '320k' ? 'exhigh' : 'standard',
-        levelLabel: `${quality.toUpperCase()} · ${backend.name}`,
-        duration: null,
-        lyric: '',
-        via: 'lx',
-        backend: backend.name,
-      };
+      const url = await askLxBackend(backend, src, songId, quality, signal, hintMeta, { directOnly: true });
+      const ms = Math.max(1, Date.now() - t0);
+      recordSourceSuccess(backend.name, ms, { basePriority: baseIndexByName.get(backend.name) ?? 0 });
+      touched.push(backend.name);
+      return finishWin({ backend, url, ms });
     } catch (err) {
       if (err?.name === 'AbortError') throw err;
-      lxHealth.set(backend.name, { failUntil: Date.now() + 180_000, lastError: err.message });
+      recordSourceFailure(backend.name, err.message, { basePriority: baseIndexByName.get(backend.name) ?? 0 });
+      touched.push(backend.name);
       tried.push(`${backend.name} ${err.message}`);
       lastErr = err;
     }
+  }
+
+  if (opts?.waitUntil && touched.length) {
+    opts.waitUntil(persistSourceStates(env, touched));
+    maybeAutoProbePool(env, opts.waitUntil, { reason: 'exhausted' });
   }
 
   // Final safety net for QQ / KuGou / NetEase VIP tracks when hintMeta (name + artist) is known:
@@ -1475,16 +2055,16 @@ async function resolveViaLx(env, origin, id, level, signal, startAt = 0, hintMet
  * When `via === 'lx'` (user has selected 备用源), resolves directly through `resolveViaLx`
  * without touching `api.chksz.com`.
  */
-async function resolveForIngest(env, origin, id, level, signal, rotate = 0, hintMeta = null, via = '') {
-  if (via === 'lx') {
-    return await resolveViaLx(env, origin, id, level, signal, rotate, hintMeta);
+async function resolveForIngest(env, origin, id, level, signal, rotate = 0, hintMeta = null, via = '', opts = {}) {
+  if (via === 'lx' || (isPrimaryCircuitOpen() && lxConfigured(env))) {
+    return await resolveViaLx(env, origin, id, level, signal, rotate, hintMeta, opts);
   }
   try {
     return await song(env, origin, id, level, signal, hintMeta);
   } catch (primaryErr) {
     if (primaryErr?.name === 'AbortError' || !lxConfigured(env)) throw primaryErr;
     try {
-      return await resolveViaLx(env, origin, id, level, signal, rotate, hintMeta);
+      return await resolveViaLx(env, origin, id, level, signal, rotate, hintMeta, opts);
     } catch (lxErr) {
       if (lxErr?.name === 'AbortError') throw lxErr;
       const err = new Error(`主源没有音源：${primaryErr.message} · 备用源也没有：${lxErr.message}`);
@@ -3056,12 +3636,20 @@ async function libraryRoute(context, rest, origin, member) {
       if (!(await hasRequests())) return needsMigration();
 
       const level = new URL(request.url).searchParams.get('level') || '';
+      const pendingCountRow = await env.DB.prepare(
+        "SELECT COUNT(*) AS n FROM track_requests WHERE member_id = ? AND status = 'pending'"
+      ).bind(member?.id || '').first().catch(() => null);
+      if (Number(pendingCountRow?.n || 0) >= 30) {
+        return fail('你的待审上传申请已达上限（30 首），请等待站长审核后再提交', 429);
+      }
       await env.DB.prepare(
         `INSERT INTO track_requests
            (id, member_id, member_name, name, artist, album, cover, source, level,
             status, requested_at, decided_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, NULL)
          ON CONFLICT(id) DO UPDATE SET
+           member_id = excluded.member_id,
+           member_name = excluded.member_name,
            status = 'pending',
            requested_at = excluded.requested_at,
            decided_at = NULL,
@@ -3142,15 +3730,21 @@ export async function onRequest(context) {
     }
 
     if (route === 'health') {
+      if (env?.DB) await syncSourceStateFromDb(env).catch(() => {});
       let upstreamStatus = null;
       let upstreamError = null;
       if (q.get('probe') === '1') {
         try {
           await getJson(env, '/163_search', { keyword: 'test', limit: 1 }, request.signal);
           upstreamStatus = 'ok';
+          recordSourceSuccess(PRIMARY_NODE_NAME, 400);
         } catch (e) {
           upstreamStatus = 'failed';
           upstreamError = e.message;
+          recordSourceFailure(PRIMARY_NODE_NAME, e.message, {
+            authFail: e?.upstreamCode === 401 || e?.upstreamCode === 403,
+            minConsecutiveToTrip: 2,
+          });
         }
       }
       let authRequired = false;
@@ -3162,6 +3756,10 @@ export async function onRequest(context) {
           signedIn = Boolean(await memberFromRequest(env, request));
         }
       }
+      if (env?.DB && (!authRequired || signedIn)) {
+        maybeAutoProbePool(env, waitUntil, { reason: 'periodic', minIntervalMs: 600_000 });
+      }
+      const primarySt = getHealthRecord(PRIMARY_NODE_NAME);
       return json({
         ok: upstreamStatus !== 'failed',
         function: 'reachable',
@@ -3173,11 +3771,195 @@ export async function onRequest(context) {
         origin,
         upstream: upstreamStatus,
         upstreamError,
+        primaryCircuitOpen: isPrimaryCircuitOpen(),
+        lastProbeAt: primarySt?.lastProbeAt || lastAutoProbeAt || 0,
       });
     }
 
     if (route === 'stream') return await relayAudio(request, q.get('url'));
     if (route === 'image') return await relayImage({ waitUntil: (p) => waitUntil(p), request }, q.get('url'));
+
+    // Multi-user HA node telemetry, manual probing, and custom hot-swappable backup nodes (Owner-managed).
+    if (route === 'sources') {
+      if (env?.DB) await syncSourceStateFromDb(env).catch(() => {});
+      let caller = null;
+      if (membersReady(env)) {
+        const anyMember = await env.DB.prepare('SELECT 1 FROM members LIMIT 1').first().catch(() => null);
+        if (anyMember) {
+          caller = await memberFromRequest(env, request);
+          if (!caller) return fail('需要登录（Owner 或 Member）', 401);
+        }
+      }
+      const isOwnerCaller = !membersReady(env) || !caller || Boolean(caller.is_owner);
+      const action = segments[1] || '';
+
+      if (!action && request.method === 'GET') {
+        const pool = lxPool(env);
+        const now = Date.now();
+        const items = pool.map((b, idx) => {
+          const st = getHealthRecord(b.name);
+          const disabled = Boolean(st?.disabled);
+          const coolingUntil = st?.failUntil || 0;
+          const status = disabled ? 'disabled' : coolingUntil > now ? 'open' : (st?.successCount || 0) > 0 ? 'healthy' : 'idle';
+          return {
+            name: b.name,
+            style: b.style,
+            platforms: Array.isArray(b.platforms) ? b.platforms.join('/') : 'wy/tx/kg',
+            custom: Boolean(b.custom),
+            disabled,
+            status,
+            score: computeNodeScore(st, idx),
+            ewmaMs: Math.round(st?.ewmaMs || 800),
+            successCount: st?.successCount || 0,
+            failCount: st?.failCount || 0,
+            consecutiveFail: st?.consecutiveFail || 0,
+            cooldownSec: coolingUntil > now ? Math.ceil((coolingUntil - now) / 1000) : 0,
+            lastOkAt: st?.lastOkAt || 0,
+            lastProbeAt: st?.lastProbeAt || 0,
+            lastError: st?.lastError || '',
+          };
+        });
+        items.sort((a, b) => b.score - a.score);
+        const bestHealthy = items.find((x) => !x.disabled && x.status !== 'open');
+        if (bestHealthy) bestHealthy.isBest = true;
+        const pSt = getHealthRecord(PRIMARY_NODE_NAME);
+        return json({
+          ok: true,
+          sources: items,
+          primary: {
+            name: PRIMARY_NODE_NAME,
+            configured: Boolean(env.MUSIC_API_KEY),
+            open: isPrimaryCircuitOpen(),
+            cooldownSec: pSt?.failUntil && pSt.failUntil > now ? Math.ceil((pSt.failUntil - now) / 1000) : 0,
+            ewmaMs: Math.round(pSt?.ewmaMs || 600),
+            failCount: pSt?.failCount || 0,
+            lastError: pSt?.lastError || '',
+          },
+          lastProbeAt: lastAutoProbeAt,
+        });
+      }
+
+      if (!isOwnerCaller) return fail('仅站长可修改或主动探测音源池', 403);
+
+      if (action === 'probe' && request.method === 'POST') {
+        const report = await runPoolHealthProbe(env, { reason: 'manual', signal: request.signal, includePrimary: true });
+        return json({ ok: true, ...report });
+      }
+
+      if (!action && request.method === 'POST') {
+        const body = await request.json().catch(() => ({}));
+        const rawBase = String(body.base || '').trim().replace(/\/+$/, '');
+        const style = ['path', 'query', 'gd', 'ncm', 'meting', 'tunehub', 'juhe'].includes(String(body.style || '').toLowerCase())
+          ? String(body.style).toLowerCase()
+          : 'path';
+        const key = String(body.key || '').trim();
+        const platforms = String(body.platforms || 'wy,tx,kg')
+          .split(/[,\s/]+/)
+          .map((s) => s.trim().toLowerCase())
+          .filter((s) => ['wy', 'tx', 'kg', 'kw', 'mg'].includes(s));
+        let parsed;
+        try {
+          parsed = new URL(rawBase);
+        } catch {
+          return fail('请输入合法的备用源 URL', 400);
+        }
+        if (!/^https?:$/.test(parsed.protocol) || isPrivateHost(parsed.hostname)) {
+          return fail('仅支持公网 http/https 备用源地址', 400);
+        }
+        const name = String(body.name || parsed.hostname.replace(/^www\./, ''))
+          .trim()
+          .replace(/[^A-Za-z0-9_.-]/g, '-')
+          .slice(0, 32);
+        if (!name) return fail('请输入节点名称', 400);
+        const testSrc = platforms[0] || 'wy';
+        const testId = testSrc === 'tx' ? '0039MnYb0qxYhV' : testSrc === 'kg' ? '64A02D156E84471E2C8E8279F0A921A3' : '36990266';
+        const probeNode = {
+          name,
+          base: rawBase,
+          key,
+          style,
+          platforms: platforms.length ? platforms : ['wy', 'tx', 'kg'],
+          timeoutMs: 3500,
+          custom: true,
+        };
+        let verifiedMs = 0;
+        let testUrl = '';
+        if (body.skipProbe !== true) {
+          const started = Date.now();
+          testUrl = await askLxBackend(probeNode, testSrc, testId, '320k', request.signal, { name: '晴天', artist: '周杰伦' }, { directOnly: true });
+          verifiedMs = Math.max(1, Date.now() - started);
+        }
+        if (env?.DB) {
+          await ensureSourceTables(env);
+          await env.DB.prepare(
+            `INSERT INTO custom_sources (name, base, api_key, style, platforms, priority, enabled, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, 1, ?)
+             ON CONFLICT(name) DO UPDATE SET
+               base = excluded.base, api_key = excluded.api_key, style = excluded.style,
+               platforms = excluded.platforms, enabled = 1`
+          ).bind(name, rawBase, key, style, (platforms.length ? platforms : ['wy', 'tx', 'kg']).join(','), 120, Date.now()).run();
+          if (verifiedMs) {
+            const st = recordSourceSuccess(name, verifiedMs, { basePriority: 0 });
+            st.lastProbeAt = Date.now();
+            await persistSourceStates(env, [name]);
+          }
+          await syncSourceStateFromDb(env, { force: true });
+        } else {
+          customSourcesCache = [probeNode, ...customSourcesCache.filter((c) => c.name !== name)];
+          if (verifiedMs) recordSourceSuccess(name, verifiedMs, { basePriority: 0 });
+        }
+        return json({ ok: true, name, verifiedMs, testUrl: testUrl ? testUrl.slice(0, 60) + '…' : '' });
+      }
+
+      if (!action && request.method === 'PATCH') {
+        const body = await request.json().catch(() => ({}));
+        const name = String(body.name || '').trim();
+        if (!name) return fail('缺少节点名 name', 400);
+        const disabled = Boolean(body.disabled);
+        const cur = lxHealth.get(name) || {
+          name,
+          score: 100,
+          ewmaMs: 800,
+          successCount: 0,
+          failCount: 0,
+          consecutiveFail: 0,
+          failUntil: 0,
+          lastOkAt: 0,
+          lastProbeAt: 0,
+          lastError: '',
+        };
+        cur.disabled = disabled;
+        if (!disabled) {
+          cur.consecutiveFail = 0;
+          cur.failUntil = 0;
+          cur.lastError = '';
+        }
+        cur.updatedAt = Date.now();
+        cur.score = computeNodeScore(cur);
+        lxHealth.set(name, cur);
+        if (env?.DB) {
+          await persistSourceStates(env, [name]);
+        }
+        return json({ ok: true, name, disabled });
+      }
+
+      if (!action && request.method === 'DELETE') {
+        const body = await request.json().catch(() => ({}));
+        const name = String(body.name || q.get('name') || '').trim();
+        if (!name) return fail('缺少节点名 name', 400);
+        if (env?.DB) {
+          await ensureSourceTables(env);
+          await env.DB.prepare('DELETE FROM custom_sources WHERE name = ?').bind(name).run();
+          await env.DB.prepare('DELETE FROM source_health WHERE name = ?').bind(name).run().catch(() => {});
+          await syncSourceStateFromDb(env, { force: true });
+        }
+        customSourcesCache = customSourcesCache.filter((c) => c.name !== name);
+        lxHealth.delete(name);
+        return json({ ok: true, name });
+      }
+
+      return fail(`未知接口 /api/sources/${action}`, 404);
+    }
 
     // Test every backend in the fallback pool against a platform-compatible song,
     // plus optional end-to-end full-pipeline verification (`?deep=1`) across Search + Lyric + Playback/Ingest.
@@ -3492,17 +4274,73 @@ export async function onRequest(context) {
       }
 
       const rotate = Math.max(0, Number(q.get('rotate')) || 0);
-      if (q.get('via') === 'lx') {
-        return json({ ok: true, song: await resolveViaLx(env, origin, id, level, request.signal, rotate, hintMeta) });
+      const via = q.get('via') || '';
+      const forcePrimary = q.get('primary') === '1';
+      const edgeCache = typeof caches !== 'undefined' && caches?.default ? caches.default : null;
+      const resolvedLevel = NETEASE_LEVELS.has(level) ? level : 'exhigh';
+      const songCacheKey = edgeCache && rotate === 0 && !env?.DB
+        ? null
+        : edgeCache && rotate === 0
+          ? new Request(`https://song-url.cache/v1/${encodeURIComponent(via || 'auto')}/${encodeURIComponent(resolvedLevel)}/${encodeURIComponent(id)}`)
+          : null;
+
+      if (q.get('fresh') === '1' && songCacheKey) {
+        waitUntil(edgeCache.delete(songCacheKey).catch(() => {}));
+      } else if (q.get('fresh') !== '1' && songCacheKey) {
+        const cachedRes = await edgeCache.match(songCacheKey).catch(() => null);
+        if (cachedRes) {
+          const cachedPayload = await cachedRes.json().catch(() => null);
+          if (cachedPayload?.url) {
+            return json({ ok: true, song: { ...cachedPayload, cachedHot: true } });
+          }
+        }
       }
 
+      const saveHotSongCache = (songPayload) => {
+        if (!songCacheKey || !songPayload?.url || songPayload.fromLibrary) return;
+        const copy = { ...songPayload };
+        const cacheResp = new Response(JSON.stringify(copy), {
+          status: 200,
+          headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=240' },
+        });
+        waitUntil(edgeCache.put(songCacheKey, cacheResp).catch(() => {}));
+      };
+
+      if (via === 'lx') {
+        const resLx = await resolveViaLx(env, origin, id, level, request.signal, rotate, hintMeta, { waitUntil });
+        saveHotSongCache(resLx);
+        return json({ ok: true, song: resLx });
+      }
+
+      if (env?.DB) await syncSourceStateFromDb(env).catch(() => {});
+      if (!forcePrimary && isPrimaryCircuitOpen() && lxConfigured(env)) {
+        const bypassed = await resolveViaLx(env, origin, id, level, request.signal, rotate, hintMeta, { waitUntil });
+        const payload = { ...bypassed, primaryBypassed: true };
+        saveHotSongCache(payload);
+        return json({ ok: true, song: payload });
+      }
+
+      const pStarted = Date.now();
       try {
-        return json({ ok: true, song: await song(env, origin, id, level, request.signal, hintMeta) });
+        const primarySong = await song(env, origin, id, level, request.signal, hintMeta);
+        recordSourceSuccess(PRIMARY_NODE_NAME, Math.max(1, Date.now() - pStarted));
+        if (env?.DB) waitUntil(persistSourceStates(env, [PRIMARY_NODE_NAME]));
+        saveHotSongCache(primarySong);
+        return json({ ok: true, song: primarySong });
       } catch (primaryErr) {
-        if (primaryErr?.name === 'AbortError' || !lxConfigured(env)) throw primaryErr;
+        if (primaryErr?.name === 'AbortError') throw primaryErr;
+        const authFail = primaryErr?.upstreamCode === 401 || primaryErr?.upstreamCode === 403;
+        recordSourceFailure(PRIMARY_NODE_NAME, primaryErr.message, {
+          authFail,
+          minConsecutiveToTrip: 3,
+        });
+        if (env?.DB) waitUntil(persistSourceStates(env, [PRIMARY_NODE_NAME]));
+        if (!lxConfigured(env)) throw primaryErr;
         try {
-          const viaLx = await resolveViaLx(env, origin, id, level, request.signal, rotate, hintMeta);
-          return json({ ok: true, song: { ...viaLx, primaryError: primaryErr.message } });
+          const viaLx = await resolveViaLx(env, origin, id, level, request.signal, rotate, hintMeta, { waitUntil });
+          const fallbackPayload = { ...viaLx, primaryError: primaryErr.message };
+          saveHotSongCache(fallbackPayload);
+          return json({ ok: true, song: fallbackPayload });
         } catch {
           throw primaryErr;
         }
@@ -4038,5 +4876,14 @@ export const __test = {
   fetchQqSongUrlDirect,
   fetchKgSongDirectInfo,
   resolveCrossSourceUrl,
-  clearLxHealth: () => lxHealth.clear(),
+  runPoolHealthProbe,
+  computeNodeScore,
+  getSourceHealth: (name) => lxHealth.get(name) || null,
+  clearLxHealth: () => {
+    lxHealth.clear();
+    sourceTablesReady = false;
+    lastD1SourceSyncAt = 0;
+    lastAutoProbeAt = 0;
+    customSourcesCache = [];
+  },
 };
