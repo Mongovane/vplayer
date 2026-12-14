@@ -647,10 +647,10 @@ await test('rejecting never touches a resolver at all', async () => {
 
 /* ---------------- LX_POOL multi-protocol & keyless fallback ---------------- */
 
-await test('LX_POOL ships 12 verified nodes across gd, ncm, meting, and path protocols', async () => {
-  assert.equal(__test.LX_POOL.length, 14);
+await test('LX_POOL ships 7 verified nodes across meting, gd, qq-direct, and kg-direct protocols', async () => {
+  assert.equal(__test.LX_POOL.length, 7);
   const styles = new Set(__test.LX_POOL.map((b) => b.style));
-  for (const expected of ['gd', 'ncm', 'meting', 'tunehub', 'path']) {
+  for (const expected of ['meting', 'gd', 'qq-direct', 'kg-direct']) {
     assert.ok(styles.has(expected), `missing protocol style: ${expected}`);
   }
 });
@@ -674,7 +674,7 @@ await test('GD Studio 2026.09.25 signature uses customized K[29]=0xFCFEA3F8 MD5 
     return new Response('unexpected', { status: 500 });
   };
   try {
-    const gdNode = __test.LX_POOL.find((b) => b.name === 'gd-xyz');
+    const gdNode = __test.LX_POOL.find((b) => b.name === 'gd-api');
     const url = await __test.askLxBackend(gdNode, 'wy', '36990266', 'flac24bit', undefined);
     assert.equal(url, 'https://cdn.gdstudio.test/lossless.flac');
     assert.equal(askedUrls.length, 2, 'should try br=999 then auto-downgrade to br=740');
@@ -709,7 +709,7 @@ await test('ncm protocol rejects 30s freeTrialInfo clips and falls back to /song
     return new Response('not found', { status: 404 });
   };
   try {
-    const ncmNode = __test.LX_POOL.find((b) => b.name === 'ncm-yiyuzhang');
+    const ncmNode = { name: 'ncm-custom-test', base: 'https://ncm.example.test', key: '', style: 'ncm', platforms: ['wy'] };
     const url = await __test.askLxBackend(ncmNode, 'wy', '36990266', '320k', undefined);
     assert.equal(url, 'https://unblocked.cdn.test/full-track.mp3');
     assert.equal(asked.length, 2);
@@ -719,7 +719,7 @@ await test('ncm protocol rejects 30s freeTrialInfo clips and falls back to /song
 });
 
 await test('meting protocol handles 302 Location redirects and rejects /404 placeholder redirects', async () => {
-  const metingNode = __test.LX_POOL.find((b) => b.name === 'meting-duanjinglin');
+  const metingNode = __test.LX_POOL.find((b) => b.name === 'meting-qijieya');
   globalThis.fetch = async () =>
     new Response(null, {
       status: 302,
@@ -749,26 +749,26 @@ await test('resolveViaLx skips incompatible platform nodes in 0ms and prioritize
   globalThis.fetch = async (input, init) => {
     const u = String(input?.url ?? input);
     hitHosts.push(new URL(u).hostname);
-    if (u.includes('music-api.gdstudio.xyz')) {
+    if (u.includes('api.qijieya.cn')) {
       return new Response('server error', { status: 502 });
     }
-    if (u.includes('music.gdstudio.xyz')) {
-      return new Response(JSON.stringify({ url: 'https://qq.cdn.test/song.mp3', br: 320, size: 8000000 }), { status: 200 });
+    if (u.includes('api.injahow.cn')) {
+      return new Response(JSON.stringify({ url: 'https://wy.cdn.test/song.mp3' }), { status: 200 });
     }
     return new Response('not found', { status: 404 });
   };
   try {
-    // Resolve a QQ track: ncm-* nodes (platforms: ['wy']) must never be called
-    const res1 = await __test.resolveViaLx({}, 'https://vplayer.test', 'qq:001abc', 'exhigh', undefined, 0);
-    assert.equal(res1.backend, 'gd-xyz');
-    assert.equal(res1.url, 'https://qq.cdn.test/song.mp3');
-    assert.ok(!hitHosts.some((h) => h.includes('yiyuzhang') || h.includes('yybbmusic') || h.includes('viniport')));
+    // Resolve a NetEase track: qq-vkey and kugou-direct must never be called
+    const res1 = await __test.resolveViaLx({}, 'https://vplayer.test', '36990266', 'exhigh', undefined, 0);
+    assert.equal(res1.backend, 'meting-injahow');
+    assert.equal(res1.url, 'https://wy.cdn.test/song.mp3');
+    assert.ok(!hitHosts.some((h) => h.includes('u.y.qq.com') || h.includes('m.kugou.com')));
 
-    // On the next call with startAt=0, gd-api is in cooldown so gd-xyz is tried FIRST
+    // On the next call with startAt=0, meting-qijieya is in cooldown so meting-injahow is tried FIRST
     hitHosts.length = 0;
-    const res2 = await __test.resolveViaLx({}, 'https://vplayer.test', 'qq:001abc', 'exhigh', undefined, 0);
-    assert.equal(res2.backend, 'gd-xyz');
-    assert.equal(hitHosts[0], 'music.gdstudio.xyz', 'cooling node gd-api should be deprioritized behind healthy gd-xyz');
+    const res2 = await __test.resolveViaLx({}, 'https://vplayer.test', '36990266', 'exhigh', undefined, 0);
+    assert.equal(res2.backend, 'meting-injahow');
+    assert.equal(hitHosts[0], 'api.injahow.cn', 'cooling node meting-qijieya should be deprioritized behind healthy meting-injahow');
   } finally {
     __test.clearLxHealth();
     globalThis.fetch = realFetch;
@@ -958,9 +958,9 @@ await test("lxtest tests every node in LX_POOL with a platform-compatible track 
   try {
     const res = await call(state, "lxtest?level=exhigh", { token: "member-token" });
     assert.equal(res.status, 200);
-    assert.equal(res.json.poolSize, 14);
+    assert.equal(res.json.poolSize, 7);
     const alive = res.json.results.filter((r) => r.ok);
-    assert.equal(alive.length, 14, `expected 12/12 alive, got ${alive.length}: ${JSON.stringify(res.json.results)}`);
+    assert.equal(alive.length, 7, `expected 7/7 alive, got ${alive.length}: ${JSON.stringify(res.json.results)}`);
   } finally {
     globalThis.fetch = realFetch;
   }
@@ -1021,7 +1021,7 @@ await test("Screenshot 1-4 regression: lxtest 12/12 failover, QQ search 404 casc
     if (u.includes("viniport.com") || u.includes("yybbmusic.top")) {
       return new Response(JSON.stringify({ code: 200, data: [{ id: 1, url: "https://ncm.cdn.test/playable.mp3" }] }), { status: 200 });
     }
-    if (u.includes("duanjinglin.com") || u.includes("pentsuo.com") || u.includes("injahow.cn")) {
+    if (u.includes("duanjinglin.com") || u.includes("pentsuo.com") || u.includes("injahow.cn") || u.includes("qijieya.cn")) {
       return new Response(JSON.stringify({ url: "https://meting.cdn.test/playable.mp3" }), { status: 200 });
     }
     if (u.includes("music.163.com/api/cloudsearch/pc")) {
@@ -1039,11 +1039,11 @@ await test("Screenshot 1-4 regression: lxtest 12/12 failover, QQ search 404 casc
     return new Response("not found", { status: 404 });
   };
   try {
-    // 1. Screenshot 1: lxtest?id=36990266&level=exhigh -> all 12/12 nodes pass!
+    // 1. Screenshot 1: lxtest?id=36990266&level=exhigh -> all verified nodes pass!
     const lxRes = await call(state, "lxtest?id=36990266&level=exhigh", { token: "member-token" });
     assert.equal(lxRes.status, 200);
     const okCount = lxRes.json.results.filter((r) => r.ok).length;
-    assert.equal(okCount, 14, `expected 12/12 nodes ok in lxtest, got ${okCount}: ${JSON.stringify(lxRes.json.results)}`);
+    assert.equal(okCount, 7, `expected 7/7 nodes ok in lxtest, got ${okCount}: ${JSON.stringify(lxRes.json.results)}`);
 
     // 2. Screenshot 2: KuGou track played in 备用源 (via=lx) mode resolves via cross-source match!
     const kgPlay = await call(
@@ -1140,7 +1140,7 @@ await test("Deep verification (via=lx): 12/12 NCM node failover, QQ 502/503 mirr
       const b64 = Buffer.from("[00:00.00]酷狗歌词验证通过", "utf8").toString("base64");
       return new Response(JSON.stringify({ content: b64 }), { status: 200 });
     }
-    if (u.includes("music-api.gdstudio.xyz/api.php?types=url") || u.includes("pentsuo.com") || u.includes("duanjinglin.com") || u.includes("injahow.cn")) {
+    if (u.includes("music-api.gdstudio.xyz/api.php?types=url") || u.includes("pentsuo.com") || u.includes("duanjinglin.com") || u.includes("injahow.cn") || u.includes("qijieya.cn")) {
       return new Response(JSON.stringify({ url: "https://cdn.gdstudio.test/yisheng-320k.mp3", br: 320, size: 8800000 }), { status: 200 });
     }
     if (u.includes("cdn.gdstudio.test/yisheng-320k.mp3")) {
@@ -1150,10 +1150,10 @@ await test("Deep verification (via=lx): 12/12 NCM node failover, QQ 502/503 mirr
   };
 
   try {
-    // 1. lxtest?deep=1 -> 12/12 nodes pass (even when all 3 ncm-* nodes return 504) + 3-platform deep pipeline passes!
+    // 1. lxtest?deep=1 -> all verified nodes pass + 3-platform deep pipeline passes!
     const deepRes = await call(state, "lxtest?id=36990266&level=exhigh&deep=1", { token: "member-token" });
     assert.equal(deepRes.status, 200);
-    assert.equal(deepRes.json.results.filter((r) => r.ok).length, 14, `all 12 nodes should pass: ${JSON.stringify(deepRes.json.results.filter(r => !r.ok))}`);
+    assert.equal(deepRes.json.results.filter((r) => r.ok).length, 7, `all 7 nodes should pass: ${JSON.stringify(deepRes.json.results.filter(r => !r.ok))}`);
     assert.ok(deepRes.json.deep, "deep verification report should be returned");
     assert.equal(deepRes.json.deep.platforms.length, 3);
     for (const p of deepRes.json.deep.platforms) {
@@ -1179,8 +1179,8 @@ await test("Deep verification (via=lx): 12/12 NCM node failover, QQ 502/503 mirr
     const qqPlay = await call(state, `song?id=${encodeURIComponent(item.id)}&level=exhigh&via=lx`, { token: "member-token" });
     assert.equal(qqPlay.status, 200);
     assert.equal(qqPlay.json.song.via, "lx");
-    assert.equal(qqPlay.json.song.backend, "gd-api");
-    assert.match(qqPlay.json.song.levelLabel, /320K · gd-api/);
+    assert.equal(qqPlay.json.song.backend, "meting-qijieya");
+    assert.match(qqPlay.json.song.levelLabel, /320K · meting-qijieya/);
 
     const qqLrc = await call(state, `lyric?id=${encodeURIComponent(item.id)}&fresh=1&via=lx`, { token: "member-token" });
     assert.equal(qqLrc.status, 200);
@@ -1194,8 +1194,8 @@ await test("Deep verification (via=lx): 12/12 NCM node failover, QQ 502/503 mirr
     });
     assert.equal(ingestRes.status, 200, JSON.stringify(ingestRes.json));
     assert.equal(ingestRes.json.via, "lx");
-    assert.equal(ingestRes.json.backend, "gd-api");
-    assert.match(ingestRes.json.levelLabel, /320K · gd-api/);
+    assert.equal(ingestRes.json.backend, "meting-qijieya");
+    assert.match(ingestRes.json.levelLabel, /320K · meting-qijieya/);
     assert.equal(chkszCalls, 0, "library upload with via=lx must never call api.chksz.com");
   } finally {
     __test.clearLxHealth();
@@ -1792,6 +1792,49 @@ await test("v173 regressions: multi-user collision defense, REC- recovery, NAT r
     const afterDisable = await call(state, "sources", { token: "member-token" });
     assert.equal(afterDisable.json.sources.find((s) => s.name === "custom-fast")?.disabled, true);
     await call(state, "sources", { method: "DELETE", token: "owner-token", body: { name: "custom-fast" } });
+  } finally {
+    __test.clearLxHealth();
+    globalThis.fetch = realFetch;
+  }
+});
+
+await test("v174 regressions: meting-qijieya integration, Meting server filtering, gd-api tx isolation, and dead-node pruning", async () => {
+  __test.clearLxHealth();
+  const names = __test.LX_POOL.map((b) => b.name);
+  assert.ok(names.includes("meting-qijieya"));
+  assert.equal(__test.LX_POOL.find((b) => b.name === "meting-qijieya")?.base, "https://api.qijieya.cn/meting/");
+  for (const dead of ["tunehub-sayqz", "yinyueku-gd", "gd-xyz", "gd-org", "huibq", "ncm-yiyuzhang", "ncm-yybb", "ncm-viniport"]) {
+    assert.ok(!names.includes(dead), `dead/archived node ${dead} should be pruned from LX_POOL`);
+  }
+
+  const neteaseMeting = __test.getRankedHealthyMetingEndpoints("netease").map((m) => m.name);
+  const tencentMeting = __test.getRankedHealthyMetingEndpoints("tencent").map((m) => m.name);
+  assert.ok(neteaseMeting.includes("meting-qijieya"));
+  assert.ok(!tencentMeting.includes("meting-qijieya"), "netease-only meting-qijieya should be skipped for tencent");
+
+  const gdApi = __test.LX_POOL.find((b) => b.name === "gd-api");
+  assert.ok(gdApi && !gdApi.platforms.includes("tx"), "gd-api should exclude unsupported tx so QQ 400s never poison NetEase score");
+
+  // Trailing-slashless custom qijieya base should still resolve 301 -> 302 -> .mp3 cleanly
+  globalThis.fetch = async (input) => {
+    const u = String(input?.url ?? input);
+    if (u.startsWith("https://api.qijieya.cn/meting?")) {
+      return new Response(null, { status: 301, headers: { location: u.replace("/meting?", "/meting/?") } });
+    }
+    if (u.startsWith("https://api.qijieya.cn/meting/?")) {
+      return new Response(null, { status: 302, headers: { location: "https://m801.music.126.net/qijieya-track.mp3" } });
+    }
+    return new Response("not found", { status: 404 });
+  };
+  try {
+    const url = await __test.askLxBackend(
+      { name: "qijieya-custom", base: "https://api.qijieya.cn/meting", style: "meting", platforms: ["wy"] },
+      "wy",
+      "36990266",
+      "320k",
+      undefined
+    );
+    assert.equal(url, "https://m801.music.126.net/qijieya-track.mp3");
   } finally {
     __test.clearLxHealth();
     globalThis.fetch = realFetch;

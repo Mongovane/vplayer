@@ -177,28 +177,16 @@ const NETEASE_LEVELS = new Set(Object.keys(LEVEL_TO_SIZE));
  * and KuGou Music (kg).
  */
 const LX_POOL = [
-  // 1-3. GD Studio multi-source nodes (wy, tx, kw, mg)
-  { name: 'gd-api', base: 'https://music-api.gdstudio.xyz/api.php', key: '', style: 'gd', signHost: 'music.gdstudio.xyz', platforms: ['wy', 'tx', 'kw', 'mg'], timeoutMs: 3200 },
-  { name: 'gd-xyz', base: 'https://music.gdstudio.xyz/api.php', key: '', style: 'gd', signHost: 'music.gdstudio.xyz', platforms: ['wy', 'tx', 'kw', 'mg'], timeoutMs: 2400 },
-  { name: 'gd-org', base: 'https://music.gdstudio.org/api.php', key: '', style: 'gd', signHost: 'music.gdstudio.org', platforms: ['wy', 'tx', 'kw', 'mg'], timeoutMs: 2400 },
-  // 4-6. NeteaseCloudMusicApi Enhanced public nodes (wy)
-  { name: 'ncm-yiyuzhang', base: 'https://yiyuzhang.xyz', key: '', style: 'ncm', platforms: ['wy'], timeoutMs: 2600 },
-  { name: 'ncm-yybb', base: 'https://www.yybbmusic.top', key: '', style: 'ncm', platforms: ['wy'], timeoutMs: 2600 },
-  { name: 'ncm-viniport', base: 'https://viniport.com', key: '', style: 'ncm', platforms: ['wy'], timeoutMs: 2600 },
-  // 7-9. Public Meting-API v1.1.2 nodes (wy, tx)
-  { name: 'meting-duanjinglin', base: 'https://music.duanjinglin.com/api', key: '', style: 'meting', platforms: ['wy', 'tx'], timeoutMs: 4000 },
-  { name: 'meting-pentsuo', base: 'https://music.pentsuo.com/api', key: '', style: 'meting', platforms: ['wy', 'tx'], timeoutMs: 4000 },
-  { name: 'meting-injahow', base: 'https://api.injahow.cn/meting', key: '', style: 'meting', platforms: ['wy', 'tx'], timeoutMs: 4000 },
-  // 10. Official QQ Music vkey + multi-mirror direct resolver (tx)
+  // 1-4. Fast live-verified NetEase / Meting nodes (v174 benchmark: 217ms-1827ms -> 206 audio/mpeg)
+  { name: 'meting-qijieya', base: 'https://api.qijieya.cn/meting/', key: '', style: 'meting', platforms: ['wy'], timeoutMs: 3200 },
+  { name: 'meting-injahow', base: 'https://api.injahow.cn/meting', key: '', style: 'meting', platforms: ['wy', 'tx'], timeoutMs: 3600 },
+  { name: 'gd-api', base: 'https://music-api.gdstudio.xyz/api.php', key: '', style: 'gd', signHost: 'music.gdstudio.xyz', platforms: ['wy', 'kw', 'mg'], timeoutMs: 3200 },
+  { name: 'meting-pentsuo', base: 'https://music.pentsuo.com/api', key: '', style: 'meting', platforms: ['wy', 'tx'], timeoutMs: 3600 },
+  // 5-6. Official direct QQ & KuGou resolvers + cross-source smart matchers
   { name: 'qq-vkey', base: 'https://u.y.qq.com/cgi-bin/musicu.fcg', key: '', style: 'qq-direct', platforms: ['tx'], timeoutMs: 4500 },
-  // 11. Official KuGou mobile & tracker v2 + cross-source smart resolver (kg)
   { name: 'kugou-direct', base: 'https://m.kugou.com/app/i/getSongInfo.php', key: '', style: 'kg-direct', platforms: ['kg'], timeoutMs: 4500 },
-  // 12. Community lx-music-api-server node with automatic mirror failover (wy, tx, kg, kw, mg)
-  { name: 'huibq', base: 'https://lxmusicapi.onrender.com', key: 'share-v3', style: 'path', platforms: ['wy', 'tx', 'kg', 'kw', 'mg'], timeoutMs: 2800 },
-  // 13. TuneHub API node powering ins-music.netlify.app (wy, tx, kw; supports 302 url + X-Source-Switch + search + lrc)
-  { name: 'tunehub-sayqz', base: 'https://music-dl.sayqz.com/api', key: '', style: 'tunehub', platforms: ['wy', 'tx', 'kw'], timeoutMs: 3600 },
-  // 14. Yinyueku mkOnlinePlayer / GD-compatible API node (wy, tx, kw, mg)
-  { name: 'yinyueku-gd', base: 'https://www.yinyueku.cn/api.php', key: '', style: 'gd', signHost: 'www.yinyueku.cn', platforms: ['wy', 'tx', 'kw', 'mg'], timeoutMs: 2600 },
+  // 7. Geo-diverse Meting mirror (auto-deprioritized when cooling)
+  { name: 'meting-duanjinglin', base: 'https://music.duanjinglin.com/api', key: '', style: 'meting', platforms: ['wy', 'tx'], timeoutMs: 3600 },
 ];
 
 /**
@@ -489,12 +477,13 @@ function lxPool(env = {}) {
   return pool;
 }
 
-function getRankedHealthyMetingEndpoints() {
+function getRankedHealthyMetingEndpoints(srv = '') {
   const builtin = [
-    { name: 'meting-pentsuo', base: 'https://music.pentsuo.com/api' },
-    { name: 'meting-injahow', base: 'https://api.injahow.cn/meting' },
-    { name: 'meting-duanjinglin', base: 'https://music.duanjinglin.com/api' },
-  ];
+    { name: 'meting-qijieya', base: 'https://api.qijieya.cn/meting/', servers: ['netease'] },
+    { name: 'meting-injahow', base: 'https://api.injahow.cn/meting', servers: ['netease', 'tencent'] },
+    { name: 'meting-pentsuo', base: 'https://music.pentsuo.com/api', servers: ['netease', 'tencent'] },
+    { name: 'meting-duanjinglin', base: 'https://music.duanjinglin.com/api', servers: ['netease', 'tencent'] },
+  ].filter((m) => !srv || !m.servers || m.servers.includes(srv));
   const healthy = builtin.filter((m) => !isNodeOpen(m.name));
   if (!healthy.length) return builtin;
   return healthy.sort((a, b) => computeNodeScore(getHealthRecord(b.name)) - computeNodeScore(getHealthRecord(a.name)));
@@ -520,7 +509,8 @@ function isValidPlayableUrl(u) {
 }
 
 const isRedirectorPlaceholder = (u) =>
-  /music\.163\.com\/song\/media\/outer\/url/i.test(u) || /^https?:\/\/api\.injahow\.cn\/meting(?:\/|\?|$)/i.test(u);
+  /music\.163\.com\/song\/media\/outer\/url/i.test(u) ||
+  /^https?:\/\/(?:api\.injahow\.cn|api\.qijieya\.cn)\/meting(?:\/|\?|$)/i.test(u);
 
 /**
  * Resolve known redirect wrappers (e.g. `music.163.com/song/media/outer/url`) up to 3 hops,
@@ -982,7 +972,7 @@ async function resolveCrossSourceUrl(keyword, quality = '320k', signal, targetDu
       const u1 = await fetchGdApiUrl('netease', wyId, quality, signal).catch(() => '');
       if (u1) return { url: u1, cover, matchedId: wyId, duration: matchedDuration };
     }
-    for (const mNode of getRankedHealthyMetingEndpoints()) {
+    for (const mNode of getRankedHealthyMetingEndpoints('netease')) {
       const uM = await fetchMetingUrl(mNode.base, 'netease', wyId, quality, signal).catch(() => '');
       if (uM) return { url: uM, cover, matchedId: wyId, duration: matchedDuration };
     }
@@ -1030,7 +1020,7 @@ async function resolveCrossSourceUrl(keyword, quality = '320k', signal, targetDu
       const uTx = await fetchGdApiUrl('tencent', txMid, quality, signal).catch(() => '');
       if (uTx) return { url: uTx, cover, matchedId: `qq:${txMid}`, duration: txDur };
     }
-    for (const mNode of getRankedHealthyMetingEndpoints()) {
+    for (const mNode of getRankedHealthyMetingEndpoints('tencent')) {
       const uMetingTx = await fetchMetingUrl(mNode.base, 'tencent', txMid, quality, signal).catch(() => '');
       if (uMetingTx) return { url: uMetingTx, cover, matchedId: `qq:${txMid}`, duration: txDur };
     }
@@ -1064,7 +1054,7 @@ async function fetchQqSongDirectInfo(songMid, quality, signal, hintMeta = null) 
       const u1 = await fetchGdApiUrl('netease', realId, quality, signal).catch(() => '');
       if (u1) return { url: u1, matchedId: realId };
     }
-    for (const mNode of getRankedHealthyMetingEndpoints()) {
+    for (const mNode of getRankedHealthyMetingEndpoints('netease')) {
       const u2 = await fetchMetingUrl(mNode.base, 'netease', realId, quality, signal).catch(() => '');
       if (u2) return { url: u2, matchedId: realId };
     }
@@ -1146,7 +1136,7 @@ async function fetchQqSongDirectInfo(songMid, quality, signal, hintMeta = null) 
     const gdUrl = await fetchGdApiUrl('tencent', mid, quality, signal).catch(() => '');
     if (gdUrl) return { url: gdUrl };
   }
-  for (const mNode of getRankedHealthyMetingEndpoints()) {
+  for (const mNode of getRankedHealthyMetingEndpoints('tencent')) {
     const metingUrl = await fetchMetingUrl(mNode.base, 'tencent', mid, quality, signal).catch(() => '');
     if (metingUrl) return { url: metingUrl };
   }
@@ -1462,7 +1452,7 @@ async function askLxBackend(backend, src, songId, quality, callerSignal, hintMet
       if (!directOnly) {
         const gdFallback = await fetchGdApiUrl('netease', songId, quality, signal).catch(() => '');
         if (gdFallback) return gdFallback;
-        for (const mNode of getRankedHealthyMetingEndpoints()) {
+        for (const mNode of getRankedHealthyMetingEndpoints('netease')) {
           const metingFallback = await fetchMetingUrl(mNode.base, 'netease', songId, quality, signal).catch(() => '');
           if (metingFallback) return metingFallback;
         }
@@ -1518,7 +1508,7 @@ async function askLxBackend(backend, src, songId, quality, callerSignal, hintMet
         const gdSrc = thSrc === 'qq' ? 'tencent' : thSrc;
         const gdFallback = await fetchGdApiUrl(gdSrc, songId, quality, signal).catch(() => '');
         if (gdFallback) return gdFallback;
-        for (const mNode of getRankedHealthyMetingEndpoints()) {
+        for (const mNode of getRankedHealthyMetingEndpoints(gdSrc)) {
           const metingFallback = await fetchMetingUrl(mNode.base, gdSrc, songId, quality, signal).catch(() => '');
           if (metingFallback) return metingFallback;
         }
@@ -4876,6 +4866,7 @@ export const __test = {
   fetchQqSongUrlDirect,
   fetchKgSongDirectInfo,
   resolveCrossSourceUrl,
+  getRankedHealthyMetingEndpoints,
   runPoolHealthProbe,
   computeNodeScore,
   getSourceHealth: (name) => lxHealth.get(name) || null,
