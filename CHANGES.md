@@ -1,3 +1,12 @@
+# v176 · 修复 Cloudflare Pages Pretty URLs 下 Service Worker 触发 `ERR_FAILED` 无法访问问题
+
+1. **定位并根治 `v175` 上线后首页触发 Chrome/Safari `ERR_FAILED` 的故障（`public/sw.js`）**：
+   - **根因**：Cloudflare Pages 默认启用 Pretty URLs，对 `/index.html` 返回 `HTTP/2 308 -> /` 重定向；`v175` 的 `sw.js` 预缓存了 `/index.html` 并在 `handleNavigation()` 中读写 `/index.html`，将带 `redirected === true` 的响应直接交还给 `mode: 'navigate'`（`redirect: 'manual'`）的导航请求，触发浏览器安全限制直接中止加载并报错 `ERR_FAILED`。
+   - **修复**：移除 `SHELL` 中的 `/index.html`，统一只缓存与校验规范路径 `'/'`；新增 `normalizeResponseForCache()`，若上游或缓存响应带有 `redirected === true`，自动重包装为干净的非重定向 `Response` 后再缓存与返回，彻底杜绝 `ERR_FAILED`。
+   - **回归测试**：在 `test/permissions.test.mjs` 新增 `v176 regressions` 与本地预览服 `308 /index.html -> /` 仿真验证。
+
+---
+
 # v175 · 彻底根治 PWA 冷启动/后台重开多次闪烁、登录原地平滑切换 & 成员细节加固
 
 1. **消除每次从后台关闭再重开 PWA 时（站长 & 成员）的多次视觉闪烁**：

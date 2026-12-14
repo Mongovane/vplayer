@@ -1,30 +1,28 @@
-// build: lanyard-mingpai-v175
+// build: lanyard-mingpai-v176
 /**
- * sw.js — Fast zero-flash PWA reopen + atomic versioned deploys (v175).
+ * sw.js — Fast zero-flash PWA reopen + atomic versioned deploys (v176).
  *
  * Strategy:
  *   - Navigations (`/`, `/?source=pwa`, invite links): Stale-While-Revalidate against
- *     cached `/index.html` for instant 0ms cold-reopen painting, while validating fresh
- *     HTML in the background (`cache: 'no-store'`). If a newly deployed HTML changes build
- *     version, clients receive `{ type: 'VANE_UPDATE_AVAILABLE' }` without an abrupt
- *     mid-boot `location.reload()` flash.
+ *     cached `'/'` (never `'/index.html'`, which Cloudflare Pages Pretty URLs 308-redirects
+ *     to `'/'` and Chromium/WebKit rejects `redirected === true` navigation responses
+ *     with ERR_FAILED). Also strips `.redirected` before caching or responding.
  *   - Code assets (`/styles/*`, `/src/*.js`): If the URL's exact `?v=` query matches our
  *     precached/stored asset in this version's CACHE, serve in 0ms immediately; static
  *     ES module imports without `?v=` serve Stale-While-Revalidate within the active build
- *     CACHE so cold launch completes in <50ms instead of stalling 5-7s on 15 sequential
- *     `no-store` fetches. If a request carries a newer `?v=` than cached, fetch fresh.
+ *     CACHE so cold launch completes cleanly. If a request carries a newer `?v=` than
+ *     cached, fetch fresh.
  *   - /vendor/*: Cache-First (immutable Three.js runtime).
  *   - /api/image: Cover Cache-First (excluding SVG/HTML) with bounded LRU eviction.
  *   - Other /api/* routes: Never cached (audio uses Range requests).
  */
 
-const CACHE = 'vplayer-runtime-v175';
+const CACHE = 'vplayer-runtime-v176';
 const COVER_CACHE = 'vplayer-covers-v3';
 const MAX_COVER_ENTRIES = 240;
-const BUILD_TAG = 'v175';
+const BUILD_TAG = 'v176';
 const SHELL = [
   '/',
-  '/index.html',
   '/styles/vane.css',
   '/manifest.webmanifest',
   '/img/vane.svg',
@@ -51,6 +49,18 @@ const SHELL = [
 
 const VERSIONED_ALIASES = new Set(['/styles/vane.css', '/src/boot-ios.js', '/src/main.js']);
 
+async function normalizeResponseForCache(res) {
+  if (!res) return null;
+  if (!res.redirected) return res;
+  const headers = new Headers(res.headers);
+  const body = await res.arrayBuffer();
+  return new Response(body, {
+    status: res.status || 200,
+    statusText: res.statusText || 'OK',
+    headers,
+  });
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
@@ -59,8 +69,10 @@ self.addEventListener('install', (event) => {
         Promise.all(
           SHELL.map((u) =>
             fetch(u, { cache: 'reload' })
-              .then(async (res) => {
-                if (!res.ok) return null;
+              .then(async (raw) => {
+                if (!raw.ok) return null;
+                const res = await normalizeResponseForCache(raw);
+                if (!res) return null;
                 await c.put(u, res.clone());
                 if (VERSIONED_ALIASES.has(u)) {
                   await c.put(`${u}?v=${BUILD_TAG}`, res);
@@ -117,28 +129,33 @@ function extractHtmlBuild(htmlText) {
 
 /**
  * Instant cached shell on cold reopen, while validating fresh HTML in background.
- * When `?fresh=1` is passed (explicit manual refresh), wait for network first.
+ * Always stores & serves canonical `'/'` with `.redirected === false` so Chromium
+ * and WebKit never abort navigation with ERR_FAILED behind Cloudflare Pretty URLs.
  */
 async function handleNavigation(event) {
   const cache = await caches.open(CACHE);
   const url = new URL(event.request.url);
   const forceFresh = url.searchParams.get('fresh') === '1';
-  const cached = await cache.match('/index.html');
+  const rawCached = await cache.match('/');
+  const cached = rawCached ? await normalizeResponseForCache(rawCached) : null;
 
   const revalidate = (async () => {
     try {
-      const fresh = await fetch('/index.html', { cache: 'no-store' });
-      const ct = (fresh.headers.get('content-type') || '').toLowerCase();
-      if (fresh.ok && ct.includes('text/html')) {
+      const raw = await fetch('/', { cache: 'no-store' });
+      const ct = (raw.headers.get('content-type') || '').toLowerCase();
+      if (raw.ok && ct.includes('text/html')) {
+        const fresh = await normalizeResponseForCache(raw);
+        if (!fresh) return null;
         const freshText = await fresh.clone().text();
         const freshVer = extractHtmlBuild(freshText);
-        await cache.put('/index.html', fresh.clone());
+        await cache.put('/', fresh.clone());
         if (freshVer && freshVer !== BUILD_TAG) {
           await self.registration.update().catch(() => {});
           await notifyClients({ type: 'VANE_UPDATE_AVAILABLE', version: freshVer });
         }
+        return fresh;
       }
-      return fresh;
+      return null;
     } catch {
       return null;
     }

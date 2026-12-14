@@ -1851,13 +1851,15 @@ await test("v175 regressions: zero-flash boot ordering, SWR sw.js without contro
   const vaneCss = await readFile("public/styles/vane.css", "utf8");
   const apiJs = await readFile("public/src/api.js", "utf8");
 
+  const ver = indexHtml.match(/data-app-version="(v\d+)"/)?.[1];
+  assert.ok(ver && Number(ver.slice(1)) >= 176);
+
   // 1. Pre-paint head script runs before CSS & body so theme/mode/gate paint on Frame 1
-  const bootTagPos = indexHtml.indexOf('<script src="/src/boot-ios.js?v=v175"></script>');
-  const cssTagPos = indexHtml.indexOf('<link rel="stylesheet" href="/styles/vane.css?v=v175">');
+  const bootTagPos = indexHtml.indexOf(`<script src="/src/boot-ios.js?v=${ver}"></script>`);
+  const cssTagPos = indexHtml.indexOf(`<link rel="stylesheet" href="/styles/vane.css?v=${ver}">`);
   const headClosePos = indexHtml.indexOf("</head>");
   assert.ok(bootTagPos > 0 && cssTagPos > bootTagPos && headClosePos > cssTagPos, "boot-ios.js must run synchronously inside <head> before vane.css");
-  assert.match(indexHtml, /data-app-version="v175"/);
-  assert.match(bootJs, /var VER = 'v175';/);
+  assert.ok(bootJs.includes(`var VER = '${ver}';`));
   assert.match(bootJs, /is-hydrating/);
   assert.match(bootJs, /preGate/);
   assert.match(vaneCss, /html\.is-hydrating \.shell/);
@@ -1865,11 +1867,11 @@ await test("v175 regressions: zero-flash boot ordering, SWR sw.js without contro
   assert.match(vaneCss, /animation:\s*none\s*!important/);
 
   // 2. Service worker serves cached shell/modules immediately and never forces a controllerchange reload flash
-  assert.match(swJs, /const CACHE = 'vplayer-runtime-v175';/);
+  assert.ok(swJs.includes(`const CACHE = 'vplayer-runtime-${ver}';`));
   const ccSlice = mainJs.slice(mainJs.indexOf("controllerchange"), mainJs.indexOf("navigator.serviceWorker.register"));
   assert.ok(ccSlice && !/location\.reload\s*\(/.test(ccSlice), "controllerchange must not call location.reload() mid-boot");
   assert.match(mainJs, /VANE_UPDATE_AVAILABLE/);
-  assert.match(mainJs, /\/sw\.js\?v=v175/);
+  assert.ok(mainJs.includes(`/sw.js?v=${ver}`));
   assert.match(mainJs, /hydrateSessionSync\(\)/);
   assert.ok(mainJs.indexOf("hydrateSessionSync()") < mainJs.indexOf("setMainStageMode(mainStageMode)"), "main.js must hydrate saved track/session before mounting Lanyard/Dial");
   assert.ok(!/function\s+gateSucceed\s*\(\)/.test(mainJs) && mainJs.includes("completeAuthSession"), "gate login should complete cleanly in-place without flashing location.reload");
@@ -1890,6 +1892,65 @@ await test("v175 regressions: zero-flash boot ordering, SWR sw.js without contro
   const recMember = await redeemInvite(legacyEnv, "OLD1-TEST", "老成员");
   assert.equal(recMember.recovered, true);
   assert.match(recMember.recoveryCode, /^REC-[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+});
+
+await test("v176 regressions: sw.js never requests /index.html and never serves redirected=true navigation responses under Cloudflare Pretty URLs", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const vm = await import("node:vm");
+  const swJs = await readFile("public/sw.js", "utf8");
+  const swCode = swJs.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
+  assert.ok(!swCode.includes("'/index.html'"), "sw.js executable code must not reference /index.html (Cloudflare Pages 308-redirects it to /)");
+
+  const cacheMap = new Map();
+  const fakeCache = {
+    async put(req, res) { cacheMap.set(typeof req === "string" ? req : req.url, res); },
+    async match(req) {
+      const k = typeof req === "string" ? req : req.url;
+      const v = cacheMap.get(k);
+      return v ? v.clone() : undefined;
+    },
+    async keys() { return [...cacheMap.keys()].map((u) => ({ url: u })); },
+    async delete(k) { cacheMap.delete(typeof k === "string" ? k : k.url); },
+  };
+  const listeners = new Map();
+  const fakeRes = new Response('<!doctype html><html data-app-version="v176"></html>', {
+    status: 200,
+    headers: { "content-type": "text/html; charset=utf-8" },
+  });
+  Object.defineProperty(fakeRes, "redirected", { value: true });
+
+  const ctx = {
+    location: { origin: "https://vplayer4.pages.dev" },
+    URL,
+    Headers,
+    Request,
+    Response,
+    caches: {
+      open: async () => fakeCache,
+      keys: async () => ["vplayer-runtime-v176"],
+      delete: async () => true,
+      match: async () => undefined,
+    },
+    fetch: async () => fakeRes.clone(),
+    self: null,
+  };
+  ctx.self = {
+    addEventListener: (ev, fn) => listeners.set(ev, fn),
+    skipWaiting: async () => {},
+    clients: { claim: async () => {}, matchAll: async () => [] },
+    registration: { update: async () => {} },
+  };
+  vm.runInNewContext(swJs, ctx);
+
+  let navPromise = null;
+  listeners.get("fetch")({
+    request: { method: "GET", url: "https://vplayer4.pages.dev/?source=pwa", mode: "navigate" },
+    respondWith: (p) => { navPromise = p; },
+    waitUntil: (p) => p,
+  });
+  const navRes = await navPromise;
+  assert.equal(navRes.status, 200);
+  assert.equal(navRes.redirected, false, "navigation response must have redirected === false so Chrome never throws ERR_FAILED");
 });
 
 /* --------------------------------- report --------------------------------- */
