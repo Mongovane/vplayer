@@ -1,4 +1,4 @@
-# VPlayer (`v177`)
+# VPlayer (`v178`)
 
 一个基于 Cloudflare Pages + Workers + D1 + R2 的沉浸式风向标（Vane）& 3D 物理挂绳铭牌 PWA 音乐播放器，从 [CPlayer](https://github.com/ChKSz/CPlayer) 重构演进而来。
 
@@ -7,9 +7,9 @@
 ## 功能概览
 
 ### 播放与高可用多源容灾
-- **三源搜索与 7 节点 `LX_POOL` 智能容灾**：支持网易云音乐、QQ 音乐、酷狗音乐三源搜索、封面补全与跨源同名歌曲智能匹配；后端内置 7 个实测高可用解析节点（`meting-qijieya`、`meting-injahow`、`gd-api`、`meting-pentsuo`、`qq-vkey`、`kugou-direct`、`meting-duanjinglin`），免 `MUSIC_API_KEY` 亦可开箱即用。
-- **EWMA 健康评分、主源熔断与自定义音源管理**：L1 内存 + L2 D1（`source_health` / `custom_sources`）持久化记录节点延迟、成功率与指数熔断冷却；支持主源失败自动熔断 0ms 绕行、站长一键全域验真与全链路三平台测活（`/api/lxtest?deep=1`）、动态优选最快节点（`/api/sources/probe`）及自定义节点热启停。
-- **六档蒲福风级音质**：`自动` / `128k 轻风` / `320k 强风` / `无损 FLAC 大风` / `192kHz/24bit 狂风` / `超清母带 飓风`，支持高音质不可用时自动平滑降级与音频完整性校验（拒绝 30 秒试听片段与空 vkey 占位链接）。
+- **三源搜索与 6 节点 `LX_POOL` 智能容灾**：支持网易云音乐、QQ 音乐、酷狗音乐三源搜索、封面补全与跨源同名歌曲智能匹配（强制歌名一致性校对防止错配）；后端内置 6 个实测可用解析节点（`meting-qijieya`、`meting-injahow`、`gd-api`、`meting-pentsuo`、`qq-vkey`、`kugou-direct`），免 `MUSIC_API_KEY` 亦可开箱即用，且外链播放免预挂 `crossOrigin` 告别浏览器 CORS 报错。
+- **EWMA 健康评分、软失败滞回与自定义音源管理**：L1 内存 + L2 D1（`source_health` / `custom_sources`）持久化记录节点延迟、成功率与指数熔断冷却；区分 VIP 软空返（连续 3 次才熔断）与 WAF/5xx 硬故障（即时熔断）；支持主源熔断 0ms 绕行、站长一键全域验真与全链路三平台测活（`/api/lxtest?deep=1`）、动态优选最快节点（`/api/sources/probe`）及自定义节点热启停。
+- **六档蒲福风级音质**：`自动` / `128k 轻风` / `320k 强风` / `无损 FLAC 大风` / `192kHz/24bit 狂风` / `超清母带 飓风`，支持高音质不可用时平滑降级、服务端与播放器双重 30 秒试听片段拦截（自动跨源切换完整版而不误跳下一首）。
 - **风眼全屏沉浸歌词（VANE Eye）**：
   - **右下探入式风眼背景表盘**：放大至视口 1.7 倍的风向标表盘从右下角探入背景，刻度、流金进度弧与指针随音乐实时旋转。
   - **小字居中 + 当前行平滑放大 + 行内逐字流金上浮**：未唱到行柔和半透明居中排布（零重排闪烁）；当前行（`.lyric.is-active`）放大并叠加字符级（`.ch`）流金染色、微幅上浮与暖金光晕，长间奏自动显示三点呼吸指示。
@@ -27,7 +27,7 @@
 ### 成员系统、收藏同步与 R2 云端曲库
 - **安全邀请码与防撞名恢复（`_members.js`）**：支持生成 `1 次 / 5 次 / 不限次` 邀请码、可选重入暗号（SHA-256 `pin_hash`）与个人找回码（`REC-XXXX-XXXX`，含历史单次码成员重登自动补全找回码）、防撞名隔离与 Owner 后台站长认领。
 - **增量收藏同步与云端曲库**：收藏变更作为幂等增量（`add` / `remove` / `removeNames`）自动同步至 D1；R2 共享曲库支持 Range 断点续传、入库去重、成员待审配额队列及一键从云端恢复到收藏。
-- **精简折叠设置面板**：成员身份卡、找回码/暗号设置、音源矩阵与站长管理控制台（邀请码生成、成员管理、待审队列、曲库诊断清理）默认折叠收纳，零信息过载。
+- **精简折叠设置面板与权限收敛**：成员身份卡、找回码/暗号设置、音源矩阵默认折叠收纳，非站长成员自动隐藏「站长管理控制台」折叠项，零信息过载。
 
 ### 离线存储与 iOS PWA 零闪烁冷启体验 (`v175`)
 - **首帧前同步预绘（`public/src/boot-ios.js` 前置 `<head>`）**：在样式表与 `<body>` 绘制前同步注入用户保存的主题色（`--crew-*`）、舞台模式（`data-stage-mode` / `data-pass-skin`）、`theme-color`、`--app-h` 与未登录门禁预态（`data-pre-gate="1"`），彻底避免先闪白/暗黑底、先闪默认绯红色、先闪播放器再跳出登录页的视觉跳变。
@@ -36,7 +36,7 @@
   - **两框入场门禁**：`#loginGate` 默认仅呈现「邀请码」与「怎么称呼你」两项常用输入 +「立即进入」大按钮；重入口令与 `REC-` 找回说明折叠进 `#gateMoreFold`（校验需口令时自动展开），微信/QQ 内置浏览器自动给出精简外跳提示。
   - **动态 PWA 凭证接力（`/api/manifest` + `boot-ios.js`）**：登录后 `<link rel="manifest" id="appManifest">` 切换至 `/api/manifest?token=...`（`Cache-Control: private, no-store`），并在 iOS「添加到主屏幕」引导开启期间同步接力参数，桌面图标冷启首帧前写入 `vane.memberToken` 并立即清洗 URL。
   - **主舞台徽章与报错白话化**：主界面芯片与 3D 铭牌状态统一将内部源标识转译为「高清 · 在线专线 / 共享曲库 / 已离线」等直观文案，网络波动报错精简为「这首歌当前线路有点堵（点这里换线试试）」；节点池明细、延迟与 `全链路验真` 仅对站长及单人模式开放。
-- **Service Worker 零阻塞热更新（`public/sw.js` `vplayer-runtime-v177`）**：对已缓存导航 HTML（规范化为 `'/'` 且清除 `.redirected` 标志，适配 Cloudflare Pages Pretty URLs 对 `/index.html` 的 308 跳转，防止浏览器拦截 `ERR_FAILED`）与当前构建版本静态模块（CSS/JS）采用缓存优先 + 后台校验（SWR），大幅缩短从后台关闭再重开的加载时间；移除 `controllerchange` 启动期自动整页 `location.reload()` 劫持，改为设置页版本徽章就绪提示或下次冷启动自动生效。
+- **Service Worker 零阻塞热更新（`public/sw.js` `vplayer-runtime-v178`）**：对已缓存导航 HTML（规范化为 `'/'` 且清除 `.redirected` 标志，适配 Cloudflare Pages Pretty URLs 对 `/index.html` 的 308 跳转，防止浏览器拦截 `ERR_FAILED`）与当前构建版本静态模块（CSS/JS）采用缓存优先 + 后台校验（SWR），大幅缩短从后台关闭再重开的加载时间；移除 `controllerchange` 启动期自动整页 `location.reload()` 劫持，改为设置页版本徽章就绪提示或下次冷启动自动生效。
 - **IndexedDB 离线存储**：支持 `512M / 2G / 8G / 不限` 配额、LRU 淘汰与完整性校验，默认关闭自动全量缓存（`auto_offline_v3`）。
 
 ## 零回归研发与迭代规范（Non-Regression Engineering Specification）
@@ -69,7 +69,7 @@ node test/lyric-cache.test.mjs
 | **3** | `node scripts/check-dom-contract.mjs` | 校验前端源码引用的全部 373 个 DOM ID 与选择器在 `index.html` 中 100% 存在且唯一、所有 `<details>` 默认闭合，且 **`index.html`、`boot-ios.js`、`sw.js`、`main.js` 四端版本号严格对齐且不含 `.unregister()`** |
 | **4** | `node scripts/check-store-contract.mjs` | 校验 `store.js` 的 35 个状态键与客户端读写订阅完全闭合 |
 | **5** | `node scripts/check-schema.mjs` | 在真实 `node:sqlite` 引擎上双遍执行 `schema.sql`，验证建表/迁移语句 100% 幂等 |
-| **6** | `node scripts/check-sync-start.mjs` + `npm test` | 静态校验 `engine.js` 的 iOS 锁屏同步起播不变量，并运行 7 大测试套件共 **157 项单元测试**（无 `jsdom` 环境可运行其中的 80 项纯 Node/API 测试） |
+| **6** | `node scripts/check-sync-start.mjs` + `npm test` | 静态校验 `engine.js` 的 iOS 锁屏同步起播不变量，并运行 7 大测试套件共 **158 项单元测试**（无 `jsdom` 环境可运行其中的 81 项纯 Node/API 测试） |
 
 ### 2. 核心模块修改红线（严禁回退的既有契约）
 
@@ -110,8 +110,8 @@ public/
 │   ├── main.js           # 主装配（同步会话水合 / 原地鉴权切换 / 播放模型 / 手势 / 设置控制台）
 │   └── offline.js        # IndexedDB 离线（增量落盘 / 续传 / LRU / 标签读取 / 导入）
 functions/api/
-├── [[path]].js           # Pages Function：API 代理 + 多平台热榜 + 7 节点高可用池 + SSRF 防护
-├── _library.js           # R2 + D1 服务端音乐库（Range 播放 / 审核队列 / LRU 淘汰）
+├── [[path]].js           # Pages Function：API 代理 + 多平台热榜 + 6 节点高可用池 + 试听防错配 + SSRF 防护
+├── _library.js           # R2 + D1 服务端音乐库（同源相对音频路由 / Range 播放 / 审核队列 / LRU 淘汰）
 ├── _members.js           # 成员与邀请码鉴权（恒定时间校验 / 并发安全兑换 / REC- 找回与暗号保护）
 └── _lyrics.js            # D1 服务端歌词持久缓存
 scripts/
@@ -122,7 +122,7 @@ scripts/
 └── check-sync-start.mjs  # iOS 锁屏同步手势起播静态不变量检查
 test/
 ├── engine.lockscreen.test.mjs # 64 项音频引擎与 iOS 锁屏回归测试（需 jsdom）
-├── permissions.test.mjs  # 42 项权限、7 节点池、HA 选路、安全与 v171–v177 回归测试
+├── permissions.test.mjs  # 43 项权限、6 节点池、HA 选路、安全与 v171–v178 回归测试
 ├── charts.test.mjs       # 17 项网易云/QQ/酷狗多平台榜单与跨源解析测试
 ├── lyric-cache.test.mjs  # 12 项服务端歌词缓存测试
 ├── eviction.test.mjs     # 9 项离线缓存淘汰与歌名归一化测试

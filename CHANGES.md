@@ -1,3 +1,21 @@
+# v178 · 线上实测问题全量修复：自定义域 R2 鉴权、跨源歌名错配、试听片段防跳歌与零 CORS/零闪屏打磨
+
+1. **修复自定义域名 R2 音频 `401` 与浏览器 `CORS` 控制台报错（`functions/api/_library.js`、`functions/api/[[path]].js`、`public/src/api.js`、`public/src/engine.js`）**：
+   - `trackAsSong()` 在未配置 `R2_PUBLIC_BASE` 时改返回相对路径 `/api/library/audio/:id`，`[[path]].js` 新增 `formatPlayableUrl()` 对 HTTP 外链统一返回相对路径 `/api/stream?url=...`，彻底避免自定义反向代理域名（如 `vane4.cc.cd -> vplayer4.pages.dev`）误将曲库链接当作跨域地址转发导致 `401`。
+   - `api.isApiUrl()` 与 `withToken()` 增强对 `.pages.dev/api/(library/audio|stream|image)` 的兼容归一化；边缘热链缓存键升级至 `song-url.cache/v2/` 使旧缓存失效。
+   - 桌面端与移动端统一采用 `dial.js` 平滑行波动画，取消在单例 `<audio>` 上挂载 `crossOrigin="anonymous"` 与 `createMediaElementSource()`（`WANT_ANALYSER = false`），彻底消除外链 CDN 无 ACAO 响应头导致的浏览器 CORS 报错、双倍重放与切回 R2 后外链静音问题。
+2. **根治跨源歌曲元数据/歌词错配（如「晴天」误配 `210049 / 布拉格广场`）与 `0:28` 试听截断误跳下一首（`functions/api/[[path]].js`、`public/src/engine.js`）**：
+   - 抽离共享候选评分器 `scoreMatchedSongCandidate()` / `pickScoredSongCandidate()`：在 `resolveCrossSourceUrl()`（NetEase / QQ / 酷狗）与 `fetchCrossSourceBilingualLyric()` 中强制校对清洗后的歌名一致性与歌手/时长匹配度，拒绝仅因歌手和时长接近而误中无关曲目。
+   - **试听片段双重拦截**：后端 `verifyPlayableCandidateUrl()`、`assertFullPrimaryTrack()` 与 `fetchKgSongDirectInfo()` 对标称时长 `>= 75s` 的曲目校验响应 `Range` 总字节数与酷狗付费状态（拒绝 `32KB..720KB` 的 30 秒试听剪辑）；前端 `engine.js` 在 `ended` 事件新增 `isShortTrialClip` 分支，遇真实文件时长明显短于标称时长时不再重复 `_r=` 寻址并误跳队列下一首，而是自动无缝切换至完整备用源。
+3. **`LX_POOL` 节点清洗与高可用熔断滞回优化（`functions/api/[[path]].js`）**：
+   - 移除触发 SafeLine WAF `HTTP 468` 拦截页的 `meting-duanjinglin` 节点；将 `meting-injahow` 地址补全尾斜杠免除 `301` 跳转，并将仅在网易云可用的 `meting-pentsuo` 收窄为 `['wy']`（隔离其重定向至无效 `https://aqqmusic.tc.qq.com/` 的 Tencent 分支），保留 6 个实测可用协议节点。
+   - 区分软内容空返回（如 VIP 曲目在某节点暂无资源）与硬网络/WAF 故障（`403` / `468` / `429` / `5xx` / 超时）：运行期软空返需连续 3 次失败才触发冷却熔断，防止单个 VIP 曲目误杀健康公共节点；主动探针保持即时摘除。
+4. **冷启动零闪屏、成员端设置权限收敛与搜索/抽屉/封面细节打磨（`public/src/boot-ios.js`、`public/src/main.js`、`public/src/list.js`、`public/styles/vane.css`、`public/sw.js`）**：
+   - `boot-ios.js` 对携带 `?invite=` / `?code=` 或 `/XXXX-XXXX` 短码的未登录访问首帧前即设置 `data-pre-gate="1"`；`boot()` 对无本地缓存状态的首次访问先在首帧幕布下等待 `/api/health`（上限 900ms）后再显影，彻底消除主界面闪现；静态音频恢复延后至 `refreshCloudLibrary()` 完成之后执行，消除冷启对 R2 歌曲的冗余 `/api/song` 请求与中止。
+   - `paintMembership()` 在私密部署非站长成员下完整隐藏 `#advancedSettingsFold`（站长管理控制台）；`searchInput` 支持 `e.isComposing` 中文输入法回车保护；收紧移动抽屉滑入过渡并强化 `#libPick` 轻点捕获确保「云端」子标签首次轻点即生效；`list.js` 默认保持 `.is-empty` 图标徽章直至封面解码 `load` 完成，避免灰框闪烁。
+
+---
+
 # v177 · 亲友零门槛改版：极简双框入场、主屏幕免重登接力 & 主舞台文案白话化
 
 1. **添加主屏幕（PWA）免重登接力（`functions/api/[[path]].js`、`public/src/boot-ios.js`、`public/src/main.js`）**：

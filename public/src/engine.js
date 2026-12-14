@@ -26,7 +26,11 @@ const IS_IOS =
   /iPhone|iPad|iPod/.test(navigator.userAgent) ||
   (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 
-const WANT_ANALYSER = !IS_IOS;
+// Dial.js renders a smooth wind wave whenever engine.spectrum() returns null.
+// Avoiding createMediaElementSource + crossOrigin='anonymous' on the singleton
+// <audio> prevents browser CORS errors, double loads, silent mixed playback
+// after R2 library tracks, and forced /api/stream proxying of external CDNs.
+const WANT_ANALYSER = false;
 
 /**
  * A diagnostics log used to live here: a persisted ring buffer of engine
@@ -1791,7 +1795,11 @@ async function recoverViaFallback(expectedToken = token) {
   fallbackTried.add(key);
 
   try {
-    const alt = await api.song(track.id, s.quality, controller?.signal, 'lx', undefined, { name: track.name, artist: track.artist });
+    const alt = await api.song(track.id, s.quality, controller?.signal, 'lx', undefined, {
+      name: track.name,
+      artist: track.artist,
+      duration: Number(track.duration) || 0,
+    });
     if (!alt?.url || expectedToken !== token || !wantPlay) return false;
     currentUrl = api.withToken(alt.url);
     currentUrlResolvedAt = Date.now();
@@ -2386,6 +2394,7 @@ export function init() {
   });
 
   const truncatedStreamRetries = new Map();
+  const shortClipRetried = new Set();
   const midSongErrorRetried = new Set();
   audio.addEventListener('ended', () => {
     clearStartWatchdog();
@@ -2407,6 +2416,73 @@ export function init() {
     const trackId = String(s.track?.id ?? '');
     const knownDur = expectedTrackDuration(s);
     const pos = audio.currentTime || pausedAt || Number(s.elapsed) || 0;
+    const isShortTrialClip =
+      wantPlay &&
+      trackId &&
+      knownDur > 60 &&
+      pos > 5 &&
+      knownDur - pos > 15 &&
+      Number.isFinite(audio.duration) &&
+      audio.duration > 5 &&
+      audio.duration < knownDur - 20 &&
+      pos >= audio.duration - 2.5 &&
+      !String(currentUrl).startsWith('blob:');
+    if (isShortTrialClip) {
+      if (!shortClipRetried.has(trackId)) {
+        shortClipRetried.add(trackId);
+        const errToken = token;
+        (async () => {
+          try {
+            if (await recoverViaFallback(errToken)) return;
+            const alt = await api.song(
+              trackId,
+              s.quality,
+              controller?.signal,
+              'lx',
+              ++currentRotateCount,
+              {
+                name: s.track?.name,
+                artist: s.track?.artist,
+                duration: knownDur,
+                fresh: true,
+              }
+            );
+            if (alt?.url && errToken === token && wantPlay) {
+              const nextUrl = api.withToken(alt.url);
+              if (nextUrl !== currentUrl) {
+                currentUrl = nextUrl;
+                currentUrlResolvedAt = Date.now();
+                pausedAt = 0;
+                warmPut(trackId, { ...alt, id: trackId, url: currentUrl });
+                audio.src = currentUrl;
+                store.set({
+                  levelLabel: alt.levelLabel || '完整音源 · 切换',
+                  playbackError: '检测到试听片段，已自动切换完整备用源',
+                });
+                await audio.play();
+                return;
+              }
+            }
+          } catch {}
+          if (errToken !== token) return;
+          wantPlay = false;
+          store.set({
+            playing: false,
+            loading: false,
+            playbackError: `${s.track?.name || '这首歌'} 仅返回试听片段，暂未找到完整版`,
+          });
+        })();
+        return;
+      }
+      wantPlay = false;
+      store.set({
+        playing: false,
+        loading: false,
+        playbackError: `${s.track?.name || '这首歌'} 仅返回试听片段`,
+      });
+      return;
+    }
+
     const retryCount = truncatedStreamRetries.get(trackId) || 0;
     if (
       wantPlay &&
@@ -2576,7 +2652,12 @@ export function init() {
       if (track && trackKey && !lowQualityRetryFor.has(trackKey)) {
         lowQualityRetryFor.add(trackKey);
         try {
-          const low = await api.song(track.id, 'standard', controller?.signal, store.get().resolver, undefined, { name: track.name, artist: track.artist, ...(failedSrc.includes('/api/library/audio/') ? { fresh: true } : {}) });
+          const low = await api.song(track.id, 'standard', controller?.signal, store.get().resolver, undefined, {
+            name: track.name,
+            artist: track.artist,
+            duration: Number(track.duration) || 0,
+            ...(failedSrc.includes('/api/library/audio/') ? { fresh: true } : {}),
+          });
           if (low?.url && stillActive()) {
             currentUrl = api.withToken(low.url);
             audio.src = currentUrl;

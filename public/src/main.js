@@ -5364,7 +5364,13 @@ function bindEvents() {
   });
 
   el.searchBtn.addEventListener('click', runSearch);
-  el.searchInput.addEventListener('keydown', (e) => e.key === 'Enter' && runSearch());
+  el.searchInput.addEventListener('keydown', (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      runSearch();
+    }
+  });
   el.searchInput.addEventListener('input', () => {
     el.searchClearBtn.hidden = !el.searchInput.value;
   });
@@ -5657,6 +5663,7 @@ function bindEvents() {
       if (el.lxTestBtn) el.lxTestBtn.hidden = siteRequiresAuth;
       if ($('sourceHealthBar')) $('sourceHealthBar').hidden = siteRequiresAuth;
       if (el.lxTestResult) el.lxTestResult.hidden = siteRequiresAuth;
+      if ($('advancedSettingsFold')) $('advancedSettingsFold').hidden = siteRequiresAuth;
       if (claimCard) claimCard.hidden = false;
       if (roleBadge) roleBadge.textContent = '';
       paintSourceHealth();
@@ -5671,6 +5678,7 @@ function bindEvents() {
     el.memberIdentity.textContent = `已加入 · ${me.name}${me.isOwner ? ' · 站长' : ''}`;
     if (claimCard) claimCard.hidden = Boolean(me.isOwner);
     if (roleBadge) roleBadge.textContent = me.isOwner ? '已认证' : '';
+    if ($('advancedSettingsFold')) $('advancedSettingsFold').hidden = siteRequiresAuth && !me.isOwner;
     el.ownerPanel.hidden = !me.isOwner;
     el.libraryMaintFold.hidden = !me.isOwner;
     if (el.probeSourcesBtn) el.probeSourcesBtn.hidden = !me.isOwner;
@@ -7463,6 +7471,17 @@ function bindEvents() {
   // Seeing the section is what counts as having seen it — not opening Settings,
   // since the library sits far enough down that it can be missed entirely.
   el.libraryRow.addEventListener('pointerdown', markLibrarySeen, { passive: true });
+  let libDownTarget = '';
+  el.libPick.addEventListener('pointerdown', (e) => {
+    const btn = e.target.closest('button[data-lib]');
+    if (btn) libDownTarget = btn.dataset.lib || '';
+  }, { passive: true });
+  el.libPick.addEventListener('pointerup', (e) => {
+    const btn = e.target.closest('button[data-lib]');
+    const target = btn?.dataset?.lib || libDownTarget;
+    libDownTarget = '';
+    if (target) showLibrarySection(target);
+  }, { passive: true });
   el.libPick.addEventListener('click', (e) => {
     const btn = e.target.closest('button[data-lib]');
     if (btn) showLibrarySection(btn.dataset.lib);
@@ -8017,7 +8036,7 @@ async function boot() {
   // draws the real active track + cover rather than "Nothing on the air".
   setMainStageMode(mainStageMode);
 
-  const APP_BUILD_VER = 'V177';
+  const APP_BUILD_VER = 'V178';
   const verBadgeEarly = document.querySelector('#settingsScrim .vr');
   if (verBadgeEarly) {
     verBadgeEarly.textContent = `VANE · ${APP_BUILD_VER}`;
@@ -8027,13 +8046,10 @@ async function boot() {
     el.loginGate.hidden = false;
   }
 
-  if (!sharedPlaylist && !sharedSong && !sharedQuery && mainStageMode === 'lanyard' && mainStageLanyardPromise) {
-    await Promise.race([mainStageLanyardPromise, new Promise((r) => setTimeout(r, 380))]);
-  }
-  finishBootHydration();
-  sessionReady = true;
-
   const hasSavedToken = Boolean(api.memberToken());
+  const authHint = (() => {
+    try { return localStorage.getItem('vane:authRequired'); } catch { return null; }
+  })();
   const healthPromise = api
     .health()
     .catch(() =>
@@ -8041,6 +8057,34 @@ async function boot() {
         .then(() => api.health())
         .catch(() => null)
     );
+
+  // When a brand-new visitor lands without a cached auth hint or token, resolve
+  // /api/health before dropping the splash curtain so #loginGate opens cleanly
+  // with zero main-stage flash.
+  const needsPreGateWait = !hasSavedToken && authHint !== '0';
+  const waiters = [];
+  if (!sharedPlaylist && !sharedSong && !sharedQuery && mainStageMode === 'lanyard' && mainStageLanyardPromise) {
+    waiters.push(Promise.race([mainStageLanyardPromise, new Promise((r) => setTimeout(r, 380))]));
+  }
+  let earlyHealth = null;
+  if (needsPreGateWait) {
+    waiters.push(
+      Promise.race([healthPromise, new Promise((r) => setTimeout(() => r(null), 900))]).then((h) => {
+        earlyHealth = h;
+      })
+    );
+  }
+  if (waiters.length) await Promise.all(waiters);
+
+  if (earlyHealth) {
+    const preMustGate = Boolean(earlyHealth.authRequired && !earlyHealth.signedIn);
+    if (preMustGate && el.loginGate) {
+      if (docEl) docEl.dataset.preGate = '1';
+      el.loginGate.hidden = false;
+    }
+  }
+  finishBootHydration();
+  sessionReady = true;
 
   if (sharedPlaylist) {
     el.playlistInput.value = sharedPlaylist;
@@ -8069,13 +8113,16 @@ async function boot() {
     }
   });
 
+  let healthApplied = false;
   const applyHealth = (h) => {
+    if (healthApplied) return;
     if (!h) {
       if (docEl?.dataset?.preGate === '1' && !hasSavedToken) {
         finishBootHydration();
       }
       return;
     }
+    healthApplied = true;
     siteRequiresAuth = Boolean(h.authRequired);
     try {
       localStorage.setItem('vane:authRequired', siteRequiresAuth ? '1' : '0');
@@ -8105,22 +8152,22 @@ async function boot() {
     if (!mustGate && /^(?:\/(?:REC-)?[A-Za-z0-9]{4}-[A-Za-z0-9]{4})\/?$/.test(location.pathname)) {
       try { history.replaceState(null, '', '/'); } catch {}
     }
-    if (!mustGate && !sharedPlaylist && !sharedSong && !sharedQuery) {
-      const audioEl = engine.element?.();
-      const sNow = store.get();
-      if (audioEl && !audioEl.src && !sNow.playing && sNow.index >= 0) {
-        if (hydratedSession.status === 'session') {
-          resolveRestoredSessionAudio(hydratedSession);
-        } else {
-          engine.playIndex(sNow.index, { autoplay: false }).catch(() => {});
-        }
-      }
-    }
     (async () => {
       if (!mustGate) {
         await refreshCloudLibrary();
       } else {
         cloudLibraryInitialLoaded = true;
+      }
+      if (!mustGate && !sharedPlaylist && !sharedSong && !sharedQuery) {
+        const audioEl = engine.element?.();
+        const sNow = store.get();
+        if (audioEl && !audioEl.src && !sNow.playing && sNow.index >= 0) {
+          if (hydratedSession.status === 'session') {
+            resolveRestoredSessionAudio(hydratedSession);
+          } else {
+            engine.playIndex(sNow.index, { autoplay: false }).catch(() => {});
+          }
+        }
       }
       if (h.signedIn || (!h.authRequired && api.memberToken())) {
         await flushFav().catch(() => {});
@@ -8129,7 +8176,8 @@ async function boot() {
       paintReadout();
     })();
   };
-  healthPromise.then(applyHealth);
+  if (earlyHealth) applyHealth(earlyHealth);
+  else healthPromise.then(applyHealth);
 
   // Anything stored before downloads were length-checked could be short, and a
   // short file plays for a while and then stops with nothing explaining it.
@@ -8216,7 +8264,7 @@ async function boot() {
       if (ctrlUrl.includes(`v=${APP_BUILD_VER.toLowerCase()}`)) return;
       markUpdateReady();
     });
-    navigator.serviceWorker.register('/sw.js?v=v177', { updateViaCache: 'none' }).then((reg) => {
+    navigator.serviceWorker.register('/sw.js?v=v178', { updateViaCache: 'none' }).then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
   }

@@ -32,12 +32,20 @@ function authHeaders() {
   return t ? { authorization: `Bearer ${t}` } : {};
 }
 /** Append ?token= to a URL for tags that can't send headers (audio/img). */
-/** True if the URL is a same-origin /api/ endpoint (absolute or relative). */
+/** True if the URL is a same-origin /api/ endpoint (or reverse-proxied Pages /api/ media relay). */
 export function isApiUrl(url) {
   if (!url) return false;
   try {
     const u = new URL(url, location.origin);
-    return u.origin === location.origin && u.pathname.startsWith('/api/');
+    if (u.origin === location.origin && u.pathname.startsWith('/api/')) return true;
+    if (
+      u.protocol === 'https:' &&
+      u.hostname.endsWith('.pages.dev') &&
+      /^\/api\/(?:library\/audio|stream|image)\b/.test(u.pathname)
+    ) {
+      return true;
+    }
+    return false;
   } catch {
     return false;
   }

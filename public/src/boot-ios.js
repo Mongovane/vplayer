@@ -73,13 +73,17 @@
 
     var authRequiredHint = false;
     var hasMemberToken = false;
+    var hasGateUrlHint = false;
     try {
       authRequiredHint = localStorage.getItem('vane:authRequired') === '1';
       hasMemberToken = Boolean(localStorage.getItem('vane.memberToken'));
+      hasGateUrlHint =
+        /[?&](?:invite|code)=/.test(window.location.search || '') ||
+        /^\/(?:REC-)?[A-Za-z0-9]{4}-[A-Za-z0-9]{4}\/?$/.test(window.location.pathname || '');
     } catch {}
 
     docEl.classList.add('is-booting');
-    if (authRequiredHint && !hasMemberToken) {
+    if (!hasMemberToken && (authRequiredHint || hasGateUrlHint)) {
       docEl.dataset.preGate = '1';
     } else {
       docEl.classList.add('is-hydrating');
@@ -162,12 +166,12 @@
     // hydrated frame paints so cold start never hangs even if a module fails.
     setTimeout(function () {
       docEl.classList.remove('is-hydrating');
-    }, 1100);
+    }, 1350);
     setTimeout(function () {
       docEl.classList.remove('is-booting');
-    }, 1800);
+    }, 1900);
 
-    var VER = 'v177';
+    var VER = 'v178';
     var prev = localStorage.getItem('vane:build');
     if (prev !== VER) {
       localStorage.setItem('vane:build', VER);

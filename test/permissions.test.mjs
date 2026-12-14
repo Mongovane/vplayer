@@ -647,8 +647,11 @@ await test('rejecting never touches a resolver at all', async () => {
 
 /* ---------------- LX_POOL multi-protocol & keyless fallback ---------------- */
 
-await test('LX_POOL ships 7 verified nodes across meting, gd, qq-direct, and kg-direct protocols', async () => {
-  assert.equal(__test.LX_POOL.length, 7);
+await test('LX_POOL ships 6 live-verified nodes across meting, gd, qq-direct, and kg-direct protocols', async () => {
+  assert.equal(__test.LX_POOL.length, 6);
+  assert.ok(!__test.LX_POOL.some((b) => b.name === 'meting-duanjinglin'), 'SafeLine WAF node meting-duanjinglin should be removed');
+  assert.equal(__test.LX_POOL.find((b) => b.name === 'meting-injahow')?.base, 'https://api.injahow.cn/meting/');
+  assert.ok(!__test.LX_POOL.find((b) => b.name === 'meting-pentsuo')?.platforms?.includes('tx'), 'meting-pentsuo should omit broken tx route');
   const styles = new Set(__test.LX_POOL.map((b) => b.style));
   for (const expected of ['meting', 'gd', 'qq-direct', 'kg-direct']) {
     assert.ok(styles.has(expected), `missing protocol style: ${expected}`);
@@ -799,7 +802,7 @@ await test('keyless deployment (no MUSIC_API_KEY) resolves /api/song, /api/lyric
     assert.equal(songRes.status, 200, JSON.stringify(songRes.json));
     assert.equal(songRes.json.song.via, 'lx');
     assert.equal(songRes.json.song.backend, 'gd-api');
-    assert.match(songRes.json.song.url, /^https:\/\/vplayer\.test\/api\/stream\?url=/);
+    assert.match(songRes.json.song.url, /^(?:https:\/\/vplayer\.test)?\/api\/stream\?url=/);
 
     const lyricRes = await call(state, 'lyric?id=36990266&fresh=1', { token: 'member-token' });
     assert.equal(lyricRes.status, 200, JSON.stringify(lyricRes.json));
@@ -896,6 +899,9 @@ await test("direct keyless QQ & KuGou search, lyrics, and song playback work whe
         bitRate: 320,
       }), { status: 200 });
     }
+    if (u.includes("fs.ios.kugou.com/20261017/track.mp3")) {
+      return new Response(new Uint8Array(16), { status: 206, headers: { "content-type": "audio/mpeg", "content-range": "bytes 0-15/8500000" } });
+    }
     return new Response("not found", { status: 404 });
   };
   try {
@@ -958,9 +964,9 @@ await test("lxtest tests every node in LX_POOL with a platform-compatible track 
   try {
     const res = await call(state, "lxtest?level=exhigh", { token: "member-token" });
     assert.equal(res.status, 200);
-    assert.equal(res.json.poolSize, 7);
+    assert.equal(res.json.poolSize, 6);
     const alive = res.json.results.filter((r) => r.ok);
-    assert.equal(alive.length, 7, `expected 7/7 alive, got ${alive.length}: ${JSON.stringify(res.json.results)}`);
+    assert.equal(alive.length, 6, `expected 6/6 alive, got ${alive.length}: ${JSON.stringify(res.json.results)}`);
   } finally {
     globalThis.fetch = realFetch;
   }
@@ -1043,7 +1049,7 @@ await test("Screenshot 1-4 regression: lxtest 12/12 failover, QQ search 404 casc
     const lxRes = await call(state, "lxtest?id=36990266&level=exhigh", { token: "member-token" });
     assert.equal(lxRes.status, 200);
     const okCount = lxRes.json.results.filter((r) => r.ok).length;
-    assert.equal(okCount, 7, `expected 7/7 nodes ok in lxtest, got ${okCount}: ${JSON.stringify(lxRes.json.results)}`);
+    assert.equal(okCount, 6, `expected 6/6 nodes ok in lxtest, got ${okCount}: ${JSON.stringify(lxRes.json.results)}`);
 
     // 2. Screenshot 2: KuGou track played in 备用源 (via=lx) mode resolves via cross-source match!
     const kgPlay = await call(
@@ -1102,14 +1108,25 @@ await test("Deep verification (via=lx): 12/12 NCM node failover, QQ 502/503 mirr
       }]), { status: 200 });
     }
     if (u.includes("music.163.com/api/cloudsearch/pc")) {
+      const isQt = u.includes("%E6%99%B4%E5%A4%A9") || u.includes("晴天");
       return new Response(JSON.stringify({
         result: {
-          songs: [{
-            id: 27591651,
-            name: "医生",
-            ar: [{ name: "许嵩" }],
-            al: { name: "苏格拉没有底", picUrl: "http://p1.music.126.net/yisheng-cover.jpg" },
-          }],
+          songs: [
+            isQt
+              ? {
+                  id: 186016,
+                  name: "晴天",
+                  ar: [{ name: "周杰伦" }],
+                  al: { name: "叶惠美", picUrl: "http://p1.music.126.net/qingtian-cover.jpg" },
+                  dt: 269000,
+                }
+              : {
+                  id: 27591651,
+                  name: "医生",
+                  ar: [{ name: "许嵩" }],
+                  al: { name: "苏格拉没有底", picUrl: "http://p1.music.126.net/yisheng-cover.jpg" },
+                },
+          ],
         },
       }), { status: 200 });
     }
@@ -1153,7 +1170,7 @@ await test("Deep verification (via=lx): 12/12 NCM node failover, QQ 502/503 mirr
     // 1. lxtest?deep=1 -> all verified nodes pass + 3-platform deep pipeline passes!
     const deepRes = await call(state, "lxtest?id=36990266&level=exhigh&deep=1", { token: "member-token" });
     assert.equal(deepRes.status, 200);
-    assert.equal(deepRes.json.results.filter((r) => r.ok).length, 7, `all 7 nodes should pass: ${JSON.stringify(deepRes.json.results.filter(r => !r.ok))}`);
+    assert.equal(deepRes.json.results.filter((r) => r.ok).length, 6, `all 6 nodes should pass: ${JSON.stringify(deepRes.json.results.filter(r => !r.ok))}`);
     assert.ok(deepRes.json.deep, "deep verification report should be returned");
     assert.equal(deepRes.json.deep.platforms.length, 3);
     for (const p of deepRes.json.deep.platforms) {
@@ -1569,7 +1586,7 @@ await test("v172 regressions: member invite recovery, multi-use/unlimited invite
         { status: 200, headers: { "content-type": "application/json" } }
       );
     }
-    if (u.includes("music.pentsuo.com/api") && u.includes("server=tencent") && u.includes("001YiLuXiangBei")) {
+    if (u.includes("api.injahow.cn/meting") && u.includes("server=tencent") && u.includes("001YiLuXiangBei")) {
       return new Response(null, { status: 302, headers: { location: "https://dl.stream.qqmusic.qq.com/full-yilu.mp3?vkey=TESTVKEY" } });
     }
     if (u.includes("dl.stream.qqmusic.qq.com/full-yilu.mp3")) {
@@ -1994,6 +2011,148 @@ await test("v177 regressions: personalized /api/manifest handoff, mt param extra
   assert.match(mainJs, /function friendlyQualityBadge/);
   assert.match(mainJs, /function friendlyPlaybackError/);
   assert.match(mainJs, /function syncPwaManifestLink/);
+});
+
+await test("v178 regressions: custom-domain R2 relative URLs, strict cross-source title scoring, trial-clip filtering, soft-miss hysteresis, and zero-flash member polish", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const { trackAsSong } = await import("../functions/api/_library.js");
+  __test.clearLxHealth();
+
+  // 1. trackAsSong returns relative /api/library/audio/:id so custom domains (vane4.cc.cd -> vplayer4.pages.dev) stay same-origin
+  const r2Song = trackAsSong({ id: "186016", name: "晴天", artist: "周杰伦", album: "叶惠美", duration: 269, object_key: "audio/186016.mp3" }, "https://vplayer4.pages.dev", {});
+  assert.equal(r2Song.url, "/api/library/audio/186016");
+
+  // 2. api.js normalizes reverse-proxied .pages.dev/api/library/audio/:id URLs to relative + token
+  const origLocation = globalThis.location;
+  globalThis.location = new URL("https://vane4.cc.cd/");
+  globalThis.localStorage = { getItem: (k) => (k === "vane.memberToken" ? "mem-tok-123" : null), setItem: () => {}, removeItem: () => {} };
+  try {
+    const apiMod = await import(`../public/src/api.js?t=${Date.now()}`);
+    assert.equal(apiMod.isApiUrl("https://vplayer4.pages.dev/api/library/audio/186016"), true);
+    assert.equal(apiMod.withToken("https://vplayer4.pages.dev/api/library/audio/186016"), "/api/library/audio/186016?token=mem-tok-123");
+    assert.equal(apiMod.isApiUrl("https://cdn.example.com/music.mp3"), false);
+  } finally {
+    if (origLocation === undefined) delete globalThis.location;
+    else globalThis.location = origLocation;
+  }
+
+  // 3. Cross-source matching for "晴天 周杰伦" never selects unrelated song "布拉格广场 (210049)" even if artist & duration score high
+  const realFetchBackup = globalThis.fetch;
+  globalThis.fetch = async (input) => {
+    const u = String(input?.url ?? input);
+    if (u.includes("music.163.com/api/cloudsearch/pc")) {
+      return new Response(
+        JSON.stringify({
+          result: {
+            songs: [
+              { id: 2668397359, name: "晴天 (原唱 周杰伦)", ar: [{ name: "RyaVocal" }], dt: 271000 },
+              { id: 210049, name: "布拉格广场", ar: [{ name: "蔡依林" }, { name: "周杰伦" }], dt: 295000 },
+            ],
+          },
+        }),
+        { status: 200 }
+      );
+    }
+    if (u.includes("u.y.qq.com/cgi-bin/musicu.fcg")) {
+      return new Response(
+        JSON.stringify({
+          req: {
+            data: {
+              body: {
+                song: {
+                  list: [{ mid: "0039MnYb0qxYhV", name: "晴天", singer: [{ name: "周杰伦" }], album: { name: "叶惠美", mid: "000MkMNI19ClKG" }, interval: 269 }],
+                },
+              },
+            },
+          },
+        }),
+        { status: 200 }
+      );
+    }
+    if (u.includes("api.injahow.cn/meting")) {
+      return new Response(JSON.stringify({ url: "https://qq.cdn.test/qingtian-full.mp3" }), { status: 200 });
+    }
+    if (u.includes("qq.cdn.test/qingtian-full.mp3")) {
+      return new Response(new Uint8Array(16), { status: 206, headers: { "content-type": "audio/mpeg", "content-range": "bytes 0-15/8200000" } });
+    }
+    return new Response("not found", { status: 404 });
+  };
+  try {
+    const matched = await __test.resolveCrossSourceUrl("晴天 周杰伦", "320k", undefined, 269, { name: "晴天", artist: "周杰伦", duration: 269 });
+    assert.ok(matched, "should still find QQ full match after skipping NetEase 210049 mismatch");
+    assert.equal(matched.matchedId, "qq:0039MnYb0qxYhV");
+    assert.notEqual(matched.matchedId, "210049");
+  } finally {
+    __test.clearLxHealth();
+    globalThis.fetch = realFetchBackup;
+  }
+
+  // 4. Trial-clip (<680KB) KuGou preview is rejected when expectedDuration >= 75s, falling back to full cross-source stream
+  globalThis.fetch = async (input) => {
+    const u = String(input?.url ?? input);
+    if (u.includes("m.kugou.com/app/i/getSongInfo.php")) {
+      return new Response(JSON.stringify({ songName: "天龙八部之宿敌", singerName: "许嵩", timeLength: 264, fileSize: 450000, url: "https://kg.trial.test/28s-preview.mp3" }), { status: 200 });
+    }
+    if (u.includes("gateway.kugou.com")) return new Response(JSON.stringify({ status: 2, fail_process: ["pkg"] }), { status: 200 });
+    if (u.includes("music.163.com/api/cloudsearch/pc")) {
+      return new Response(JSON.stringify({ result: { songs: [{ id: 167691, name: "天龙八部之宿敌", ar: [{ name: "许嵩" }], dt: 264000, al: { picUrl: "https://p1.music.126.net/sudi.jpg" } }] } }), { status: 200 });
+    }
+    if (u.includes("music-api.gdstudio.xyz/api.php?types=url")) {
+      return new Response(JSON.stringify({ url: "https://wy.full.test/sudi-320k.mp3", br: 320, size: 10500000 }), { status: 200 });
+    }
+    if (u.includes("wy.full.test/sudi-320k.mp3")) {
+      return new Response(new Uint8Array(16), { status: 206, headers: { "content-type": "audio/mpeg", "content-range": "bytes 0-15/10500000" } });
+    }
+    return new Response("not found", { status: 404 });
+  };
+  try {
+    const info = await __test.fetchKgSongDirectInfo("9092283E08915874302A9C64032BC79D", undefined, { name: "天龙八部之宿敌", artist: "许嵩", duration: 264 }, "320k");
+    assert.ok(info?.url);
+    assert.equal(info.url, "https://wy.full.test/sudi-320k.mp3");
+    assert.equal(info.matchedId, "167691");
+  } finally {
+    __test.clearLxHealth();
+    globalThis.fetch = realFetchBackup;
+  }
+
+  // 5. Soft VIP empty miss shouldn't trip node until 3rd consecutive failure; HTTP 502 trips immediately
+  globalThis.fetch = async (input) => {
+    const u = String(input?.url ?? input);
+    if (u.includes("api.qijieya.cn")) return new Response("", { status: 200 });
+    return new Response("err", { status: 502 });
+  };
+  try {
+    const qj = __test.LX_POOL.find((b) => b.name === "meting-qijieya");
+    await __test.resolveViaLx({}, "https://vane4.cc.cd", "185811", "exhigh", undefined, 0).catch(() => null);
+    const st1 = __test.getSourceHealth("meting-qijieya");
+    assert.equal(st1?.failUntil || 0, 0, "1 soft VIP miss should not open circuit breaker immediately");
+    assert.ok((__test.getSourceHealth("meting-injahow")?.failUntil || 0) > Date.now(), "502 should trip immediately");
+    void qj;
+  } finally {
+    __test.clearLxHealth();
+    globalThis.fetch = realFetchBackup;
+  }
+
+  // 6. Frontend v178 stability & UX contracts
+  const [indexHtml, bootJs, swJs, engineJs, mainJs, listJs, css] = await Promise.all([
+    readFile("public/index.html", "utf8"),
+    readFile("public/src/boot-ios.js", "utf8"),
+    readFile("public/sw.js", "utf8"),
+    readFile("public/src/engine.js", "utf8"),
+    readFile("public/src/main.js", "utf8"),
+    readFile("public/src/list.js", "utf8"),
+    readFile("public/styles/vane.css", "utf8"),
+  ]);
+  assert.match(indexHtml, /data-app-version="v178"/);
+  assert.match(bootJs, /hasGateUrlHint/);
+  assert.match(swJs, /vplayer-runtime-v178/);
+  assert.match(engineJs, /const WANT_ANALYSER = false/);
+  assert.match(engineJs, /isShortTrialClip/);
+  assert.match(mainJs, /needsPreGateWait/);
+  assert.match(mainJs, /advancedSettingsFold/);
+  assert.match(mainJs, /e\.isComposing/);
+  assert.match(listJs, /row__art is-empty/);
+  assert.match(css, /opacity 0\.18s ease/);
 });
 
 /* --------------------------------- report --------------------------------- */

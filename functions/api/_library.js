@@ -401,7 +401,7 @@ export function trackAsSong(row, origin, env) {
     id: row.id,
     url: base
       ? `${base}/${row.object_key}`
-      : `${origin}/api/library/audio/${encodeURIComponent(row.id)}`,
+      : `/api/library/audio/${encodeURIComponent(row.id)}`,
     name: row.name || null,
     artist: row.artist || null,
     album: row.album || null,
