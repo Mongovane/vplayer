@@ -234,6 +234,7 @@ export async function redeemInvite(env, code, name, passkey = '') {
             throw new Error('该账号已设置重入暗号，请填写原暗号或使用个人找回码');
           }
         }
+        const ensuredRec = rec?.recovery_code ? rec : await ensureRecoveryForMember(env, matched.id).catch(() => rec);
         await env.DB.prepare('UPDATE members SET last_seen = ? WHERE id = ?')
           .bind(now(), matched.id)
           .run()
@@ -244,7 +245,7 @@ export async function redeemInvite(env, code, name, passkey = '') {
           name: matched.name,
           isOwner: false,
           recovered: true,
-          recoveryCode: rec?.recovery_code || '',
+          recoveryCode: ensuredRec?.recovery_code || ensuredRec?.recoveryCode || '',
         };
       }
 
@@ -255,6 +256,7 @@ export async function redeemInvite(env, code, name, passkey = '') {
           if (rec?.pin_hash) {
             const suppliedHash = await sha256Hex(`${m.id}:${cleanPasskey}`);
             if (suppliedHash === rec.pin_hash) {
+              const ensuredRec = rec?.recovery_code ? rec : await ensureRecoveryForMember(env, m.id).catch(() => rec);
               await env.DB.prepare('UPDATE members SET last_seen = ? WHERE id = ?')
                 .bind(now(), m.id)
                 .run()
@@ -265,7 +267,7 @@ export async function redeemInvite(env, code, name, passkey = '') {
                 name: m.name,
                 isOwner: false,
                 recovered: true,
-                recoveryCode: rec.recovery_code || '',
+                recoveryCode: ensuredRec?.recovery_code || ensuredRec?.recoveryCode || '',
               };
             }
           }

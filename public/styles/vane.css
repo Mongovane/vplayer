@@ -491,8 +491,35 @@ body {
    the hub orbiting a point off the dial. */
 html.is-booting *,
 html.is-booting *::before,
-html.is-booting *::after {
+html.is-booting *::after,
+html.is-booting .wash,
+html.is-booting #loginGate {
   transition: none !important;
+  animation: none !important;
+}
+
+html.is-hydrating .shell,
+html.is-hydrating .panel {
+  visibility: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+html[data-stage-mode="dial"] .stage-lanyard {
+  display: none !important;
+}
+html[data-stage-mode="lanyard"] .dialwrap {
+  display: none !important;
+}
+
+html[data-pre-gate="1"] #loginGate {
+  display: flex !important;
+}
+html[data-pre-gate="1"] .shell,
+html[data-pre-gate="1"] .panel {
+  visibility: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
 }
 
 .dial__hub,
@@ -7949,7 +7976,7 @@ html[data-pass-skin="true"] .gate {
 }
 
 .gate__swatches {
-  margin-bottom: 8px;
+  margin-bottom: 14px;
   z-index: 3;
   background: rgba(255, 255, 255, 0.88) !important;
   border: 1px solid rgba(39, 23, 27, 0.08) !important;

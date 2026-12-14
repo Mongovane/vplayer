@@ -1,3 +1,16 @@
+# v175 · 彻底根治 PWA 冷启动/后台重开多次闪烁、登录原地平滑切换 & 成员细节加固
+
+1. **消除每次从后台关闭再重开 PWA 时（站长 & 成员）的多次视觉闪烁**：
+   - **前置预绘（`public/index.html` & `public/src/boot-ios.js`）**：将 `<script src="/src/boot-ios.js?v=v175">` 移至 `<head>` 内 `vane.css` 之前同步执行，在首帧绘制前恢复用户保存的 9 色 `--crew-*` 主题、舞台模式（`data-stage-mode` / `data-pass-skin`）、`theme-color`、`--app-h` 及未登录门禁预态（`data-pre-gate="1"`），消除首帧“未登入先闪出播放器 1.7 秒 / 先闪白底或绯红再跳变个人配色”的闪烁。
+   - **水合幕布与同步队列恢复（`public/src/main.js` & `public/styles/vane.css`）**：在 `html.is-booting` 下同时屏蔽 `transition` 与 `animation`（含 `.wash` 与 `#loginGate`），引入 `is-hydrating` 在首帧完成 `hydrateSessionSync()` 队列曲目恢复与 `mountLanyard()` 首帧就绪后整帧呈现，彻底消除 `no signal` / `Nothing on the air` 闪烁；同时对 `refreshOfflineIds`、`adoptCloudLibrary`、`flushFav` 加入集合/元数据等价守卫，避免启动后多列表无意义全量重绘。
+   - **Service Worker 0ms 热启与静默升级（`public/sw.js` `vplayer-runtime-v175`）**：导航 HTML 与同版本资源改为优先命中版本化 Cache Storage 并后台静默校验更新（SWR），不再因 `no-store` 阻塞冷启 5–7 秒；移除 `controllerchange` 启动期 `location.reload()` 抢占刷新（同版本新 Worker 接管也不误报新版，跨版本提示或于下次冷启动生效）。
+   - **WebGL `ResizeObserver` 防清屏闪烁（`public/src/lanyard.js`）**：在 `resize()` 中当 `placed && !dimensionsChanged` 时直接跳过 `renderer.setSize()` 与重绘，消除布局观测回调引发的画布闪黑/闪白。
+2. **修复认证与细节体验 Bug**：
+   - **登录/认领原地过渡**：`completeAuthSession()` 替代原有 `gateSucceed()` 中的 `location.reload()` / `location.replace()` 整页强刷，并同步重置 `gateShownForAuth` 状态与清理无效旧令牌，防止被移除后重登再次失效时无法弹出门禁；登出时暂停音频、清理云端状态与重置 `preGate`。
+   - **其他细节修复**：修复未登录启动有本地缓存队列时提前请求 `/api/song` 触发 `401` 的时序；修复 `mb()` 与 `#libraryUsage` 在缺省字段下显示 `NaN MB` 的问题；为 `api.js` 全部 `401` 分支补全 `Boolean(memberToken())`；修复历史单次码成员重登时自动补全 `REC-` 找回码（`functions/api/_members.js`）；同步清理测活按钮中过时的「14 节点」文案；同步更新 `README.md` 与 `scripts/check-dom-contract.mjs`。
+
+---
+
 # v166 · 阻断桌面端登入自动下载歌曲、登入站点（#loginGate）铭牌化重塑 & 九色铭牌光谱图标设计
 
 1. **深度排查并修复桌面端成员登入后自动下载歌曲的三大根因（`public/src/store.js`、`public/src/main.js`、`public/src/engine.js`、`functions/api/_library.js`、`functions/api/[[path]].js`）**：

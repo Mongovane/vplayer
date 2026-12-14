@@ -3192,16 +3192,7 @@ export async function mountLanyard(container, initialOptions = {}) {
     const cw = Math.max(240, rawW || 310);
     const ch = Math.max(280, rawH || 360);
     const dpr = Math.min((typeof window !== 'undefined' && window.devicePixelRatio) || 1, 2);
-    view.width = cw;
-    view.height = ch;
-    view.dpr = dpr;
-    if (gl) {
-      gl.renderer.setPixelRatio(dpr);
-      gl.renderer.setSize(cw, ch, false);
-    } else {
-      stageCanvas.width = Math.round(cw * dpr);
-      stageCanvas.height = Math.round(ch * dpr);
-    }
+    const dimensionsChanged = cw !== view.width || ch !== view.height || dpr !== view.dpr;
     if (rawW > 0 && rawH > 0) {
       const rect = container.getBoundingClientRect?.();
       if (rect && rect.width > 0 && rect.height > 0 && typeof window !== 'undefined') {
@@ -3212,7 +3203,26 @@ export async function mountLanyard(container, initialOptions = {}) {
         inViewport = true;
       }
     }
-    apply();
+    if (placed && !dimensionsChanged) {
+      if (rawW > 0 && rawH > 0 && isActive()) start();
+      return;
+    }
+    view.width = cw;
+    view.height = ch;
+    view.dpr = dpr;
+    if (gl) {
+      gl.renderer.setPixelRatio(dpr);
+      gl.renderer.setSize(cw, ch, false);
+    } else {
+      stageCanvas.width = Math.round(cw * dpr);
+      stageCanvas.height = Math.round(ch * dpr);
+    }
+    if (!placed) {
+      apply();
+    } else {
+      frameView();
+      render();
+    }
     if (rawW > 0 && rawH > 0 && isActive()) {
       start();
     }

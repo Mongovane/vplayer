@@ -359,7 +359,7 @@ export async function libraryIngest(id, level, rotate, meta) {
     headers: { 'content-type': 'application/json', ...authHeaders() },
     body: meta ? JSON.stringify(meta) : undefined,
   });
-  if (res.status === 401 && onUnauthorized) onUnauthorized();
+  if (res.status === 401 && onUnauthorized) onUnauthorized(Boolean(memberToken()));
   const body = await res.json().catch(() => null);
   if (!res.ok || body?.ok === false) throw new Error(body?.error || `入库失败（${res.status}）`);
   return body;
@@ -367,7 +367,7 @@ export async function libraryIngest(id, level, rotate, meta) {
 
 export async function libraryRemove(id) {
   const res = await fetch(`/api/library/${encodeURIComponent(id)}`, { method: 'DELETE', headers: authHeaders() });
-  if (res.status === 401 && onUnauthorized) onUnauthorized();
+  if (res.status === 401 && onUnauthorized) onUnauthorized(Boolean(memberToken()));
   const body = await res.json().catch(() => null);
   if (!res.ok || body?.ok === false) throw new Error(body?.error || `删除失败（${res.status}）`);
   return body;
@@ -375,7 +375,7 @@ export async function libraryRemove(id) {
 
 export async function libraryPrune() {
   const res = await fetch('/api/library/prune', { method: 'POST', headers: authHeaders() });
-  if (res.status === 401 && onUnauthorized) onUnauthorized();
+  if (res.status === 401 && onUnauthorized) onUnauthorized(Boolean(memberToken()));
   const body = await res.json().catch(() => null);
   if (!res.ok || body?.ok === false) throw new Error(body?.error || '清理失败');
   return body;
@@ -767,7 +767,7 @@ async function memberCall(path, { method = 'GET', body } = {}) {
     headers: { 'content-type': 'application/json', ...authHeaders() },
     body: body ? JSON.stringify(body) : undefined,
   });
-  if (res.status === 401 && onUnauthorized) onUnauthorized();
+  if (res.status === 401 && onUnauthorized) onUnauthorized(Boolean(memberToken()));
   const data = await res.json().catch(() => null);
   if (!res.ok || data?.ok === false) throw new Error(data?.error || `请求失败（${res.status}）`);
   return data;
@@ -904,7 +904,7 @@ export async function libraryRepair(tracks) {
     headers: { 'content-type': 'application/json', ...authHeaders() },
     body: JSON.stringify({ tracks }),
   });
-  if (res.status === 401 && onUnauthorized) onUnauthorized();
+  if (res.status === 401 && onUnauthorized) onUnauthorized(Boolean(memberToken()));
   const body = await res.json().catch(() => null);
   if (!res.ok || body?.ok === false) throw new Error(body?.error || `修复失败（${res.status}）`);
   return body;
@@ -917,7 +917,7 @@ export async function libraryRepair(tracks) {
  */
 export async function libraryRequests() {
   const res = await fetch(withToken('/api/library/requests'), { headers: authHeaders() });
-  if (res.status === 401 && onUnauthorized) onUnauthorized();
+  if (res.status === 401 && onUnauthorized) onUnauthorized(Boolean(memberToken()));
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data.ok) throw new Error(data.error || '读取上传申请失败');
   return { owner: Boolean(data.owner), requests: data.requests || [] };
@@ -936,7 +936,7 @@ export async function decideRequest(id, approve, rotate = 0) {
     headers: { 'content-type': 'application/json', ...authHeaders() },
     body: JSON.stringify({ id, approve, rotate, via: activeResolver() === 'lx' ? 'lx' : undefined }),
   });
-  if (res.status === 401 && onUnauthorized) onUnauthorized();
+  if (res.status === 401 && onUnauthorized) onUnauthorized(Boolean(memberToken()));
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data.ok) throw new Error(data.error || '审核失败');
   return data;
@@ -944,7 +944,7 @@ export async function decideRequest(id, approve, rotate = 0) {
 
 export async function libraryPurge() {
   const res = await fetch('/api/library/purge', { method: 'POST', headers: authHeaders() });
-  if (res.status === 401 && onUnauthorized) onUnauthorized();
+  if (res.status === 401 && onUnauthorized) onUnauthorized(Boolean(memberToken()));
   const body = await res.json().catch(() => null);
   if (!res.ok || body?.ok === false) throw new Error(body?.error || `清理失败（${res.status}）`);
   return body;

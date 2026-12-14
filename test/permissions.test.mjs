@@ -1841,6 +1841,57 @@ await test("v174 regressions: meting-qijieya integration, Meting server filterin
   }
 });
 
+await test("v175 regressions: zero-flash boot ordering, SWR sw.js without controllerchange reload, WebGL no-op resize guard, and legacy recovery backfill", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const indexHtml = await readFile("public/index.html", "utf8");
+  const bootJs = await readFile("public/src/boot-ios.js", "utf8");
+  const swJs = await readFile("public/sw.js", "utf8");
+  const mainJs = await readFile("public/src/main.js", "utf8");
+  const lanyardJs = await readFile("public/src/lanyard.js", "utf8");
+  const vaneCss = await readFile("public/styles/vane.css", "utf8");
+  const apiJs = await readFile("public/src/api.js", "utf8");
+
+  // 1. Pre-paint head script runs before CSS & body so theme/mode/gate paint on Frame 1
+  const bootTagPos = indexHtml.indexOf('<script src="/src/boot-ios.js?v=v175"></script>');
+  const cssTagPos = indexHtml.indexOf('<link rel="stylesheet" href="/styles/vane.css?v=v175">');
+  const headClosePos = indexHtml.indexOf("</head>");
+  assert.ok(bootTagPos > 0 && cssTagPos > bootTagPos && headClosePos > cssTagPos, "boot-ios.js must run synchronously inside <head> before vane.css");
+  assert.match(indexHtml, /data-app-version="v175"/);
+  assert.match(bootJs, /var VER = 'v175';/);
+  assert.match(bootJs, /is-hydrating/);
+  assert.match(bootJs, /preGate/);
+  assert.match(vaneCss, /html\.is-hydrating \.shell/);
+  assert.match(vaneCss, /html\[data-pre-gate="1"\] #loginGate/);
+  assert.match(vaneCss, /animation:\s*none\s*!important/);
+
+  // 2. Service worker serves cached shell/modules immediately and never forces a controllerchange reload flash
+  assert.match(swJs, /const CACHE = 'vplayer-runtime-v175';/);
+  const ccSlice = mainJs.slice(mainJs.indexOf("controllerchange"), mainJs.indexOf("navigator.serviceWorker.register"));
+  assert.ok(ccSlice && !/location\.reload\s*\(/.test(ccSlice), "controllerchange must not call location.reload() mid-boot");
+  assert.match(mainJs, /VANE_UPDATE_AVAILABLE/);
+  assert.match(mainJs, /\/sw\.js\?v=v175/);
+  assert.match(mainJs, /hydrateSessionSync\(\)/);
+  assert.ok(mainJs.indexOf("hydrateSessionSync()") < mainJs.indexOf("setMainStageMode(mainStageMode)"), "main.js must hydrate saved track/session before mounting Lanyard/Dial");
+  assert.ok(!/function\s+gateSucceed\s*\(\)/.test(mainJs) && mainJs.includes("completeAuthSession"), "gate login should complete cleanly in-place without flashing location.reload");
+  assert.ok(!mainJs.includes("14 节点"), "lxTest progress text should not hardcode stale 14-node count");
+  assert.ok(!/onUnauthorized\(\)/.test(apiJs), "every 401 handler in api.js should pass Boolean(memberToken())");
+
+  // 3. WebGL lanyard resize() skips redundant setSize/apply when layout geometry has not changed
+  assert.match(lanyardJs, /if \(placed && !dimensionsChanged\)/);
+
+  // 4. Pre-v173 single-use member re-entry automatically backfills REC- recoveryCode when member_recovery row is missing
+  const legacyState = freshState();
+  legacyState.invites = [{ code: "OLD1-TEST", label: "legacy", max_uses: 1, used: 1, created_at: 1000, expires_at: null }];
+  legacyState.members = [
+    { id: "m_legacy", token: "tok_legacy", name: "老成员", invite_code: "OLD1-TEST", is_owner: 0, created_at: 1000, last_seen: 1000 },
+  ];
+  const legacyEnv = { ...makeEnv(legacyState), SITE_INVITE_ONLY: "1" };
+  const { redeemInvite } = await import("../functions/api/_members.js");
+  const recMember = await redeemInvite(legacyEnv, "OLD1-TEST", "老成员");
+  assert.equal(recMember.recovered, true);
+  assert.match(recMember.recoveryCode, /^REC-[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+});
+
 /* --------------------------------- report --------------------------------- */
 
 let failed = 0;

@@ -105,14 +105,20 @@ for (const [id, n] of seen) {
 
 const swText = await readFile('public/sw.js', 'utf8');
 const mainText = await readFile('public/src/main.js', 'utf8');
+const bootText = await readFile('public/src/boot-ios.js', 'utf8').catch(() => '');
 
-const htmlVer = html.match(/\bVER\s*=\s*['"](v\d+)['"]/)?.[1] || '';
+const htmlVer =
+  html.match(/\bdata-app-version=['"](v\d+)['"]/)?.[1] ||
+  html.match(/\/src\/main\.js\?v=(v\d+)/)?.[1] ||
+  html.match(/\bVER\s*=\s*['"](v\d+)['"]/)?.[1] ||
+  '';
+const bootVer = bootText.match(/\bVER\s*=\s*['"](v\d+)['"]/)?.[1] || htmlVer;
 const swVer = swText.match(/const\s+CACHE\s*=\s*['"]vplayer-runtime-(v\d+)['"]/)?.[1] || '';
 const mainVer = mainText.match(/\/sw\.js\?v=(v?\d+)/)?.[1]?.replace(/^(?!v)/, 'v') || '';
 
-if (!htmlVer || !swVer || !mainVer || htmlVer !== swVer || htmlVer !== mainVer) {
+if (!htmlVer || !bootVer || !swVer || !mainVer || htmlVer !== bootVer || htmlVer !== swVer || htmlVer !== mainVer) {
   problems.push(
-    `Version mismatch across files: index.html(${htmlVer}), sw.js(${swVer}), main.js(${mainVer})`
+    `Version mismatch across files: index.html(${htmlVer}), boot-ios.js(${bootVer}), sw.js(${swVer}), main.js(${mainVer})`
   );
 }
 if (/\.unregister\s*\(/.test(html) || /\.unregister\s*\(/.test(mainText)) {

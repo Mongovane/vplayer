@@ -820,7 +820,10 @@ function paintLibraryNews(tracks) {
 
 /* --------------------------------- storage ---------------------------------- */
 
-const mb = (n) => `${(n / 1048576).toFixed(n < 10485760 ? 1 : 0)} MB`;
+const mb = (n) => {
+  const v = Math.max(0, Number(n) || 0);
+  return `${(v / 1048576).toFixed(v < 10485760 ? 1 : 0)} MB`;
+};
 
 /**
  * Records saved before downloads merged the row's metadata have no title. They
@@ -850,6 +853,33 @@ async function repairOfflineNames(rows) {
   return fixed;
 }
 
+function sameStringSet(a, b) {
+  if (a === b) return true;
+  if (!(a instanceof Set) || !(b instanceof Set) || a.size !== b.size) return false;
+  for (const v of a) if (!b.has(v)) return false;
+  return true;
+}
+
+function sameTrackSnapshotList(a, b) {
+  if (a === b) return true;
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    const y = b[i];
+    if (!x || !y) return false;
+    if (
+      String(x.id) !== String(y.id) ||
+      (x.name || '') !== (y.name || '') ||
+      (x.artist || '') !== (y.artist || '') ||
+      (x.cover || '') !== (y.cover || '') ||
+      (x.bytes || 0) !== (y.bytes || 0)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 async function refreshOfflineIds() {
   await offline.dedupe?.().catch(() => {});
   let rows = await offline.list();
@@ -861,14 +891,19 @@ async function refreshOfflineIds() {
     }
   }
 
-  store.set({ offlineIds: new Set(rows.map((r) => r.id)), offlineTracks: rows });
-  queueList.render(true);
-  searchList.render(true);
-  favList.render(true);
-  offlineList.render(true);
-  cloudList.render(true);
+  const nextIds = new Set(rows.map((r) => r.id));
+  const cur = store.get();
+  const changed = !sameStringSet(cur.offlineIds, nextIds) || !sameTrackSnapshotList(cur.offlineTracks, rows);
+  if (changed) {
+    store.set({ offlineIds: nextIds, offlineTracks: rows });
+    queueList.render(true);
+    searchList.render(true);
+    favList.render(true);
+    offlineList.render(true);
+    cloudList.render(true);
+  }
   el.offlineCount.textContent = rows.length ? String(rows.length) : '';
-  showLibrarySection();
+  if (changed) showLibrarySection();
   return rows;
 }
 
@@ -904,7 +939,7 @@ async function paintStorage() {
     const lib = await api.library();
     adoptCloudLibrary(lib);
     el.libraryRow.hidden = false;
-    el.libraryUsage.textContent = `${lib.tracks.length} 首 · ${mb(lib.totalBytes)} / ${mb(lib.quotaBytes)}`;
+    el.libraryUsage.textContent = `${lib.tracks.length} 首 · ${mb(lib.totalBytes ?? lib.usedBytes)} / ${mb(lib.quotaBytes)}`;
     // Keep #libraryList clean by default; it only expands when a diagnostic filter (过短曲目 / 可疑版本) is active
     if (!el.libraryShortBtn?.classList.contains('is-on') && !el.librarySuspectBtn?.classList.contains('is-on')) {
       el.libraryList.textContent = '';
@@ -2046,13 +2081,15 @@ async function flushFav({ quiet = true } = {}) {
       if (!have.has(fid)) merged.unshift(f);
     }
 
-    adoptingFavs = true;
-    store.set({ favorites: merged });
-    adoptingFavs = false;
+    const curFavs = store.get().favorites;
+    if (!sameTrackSnapshotList(curFavs, merged)) {
+      adoptingFavs = true;
+      store.set({ favorites: merged });
+      adoptingFavs = false;
+      favList.render(true);
+      paintFavourites();
+    }
     markSynced();
-
-    favList.render(true);
-    paintFavourites();
     if (favQueueSize()) scheduleFavFlush(200);
     return merged;
   } catch (err) {
@@ -2397,10 +2434,14 @@ function adoptCloudLibrary(lib) {
       created_at: t.created_at,
     };
   });
-  store.set({
-    libraryAvailable: true,
-    libraryIds: new Set(lib.tracks.map((t) => String(t.id))),
-  });
+  const nextLibraryIds = new Set(lib.tracks.map((t) => String(t.id)));
+  const cur = store.get();
+  if (!cur.libraryAvailable || !sameStringSet(cur.libraryIds, nextLibraryIds)) {
+    store.set({
+      libraryAvailable: true,
+      libraryIds: nextLibraryIds,
+    });
+  }
   el.cloudCount.textContent = cloudTracks.length ? String(cloudTracks.length) : '';
   paintLibraryNews(lib.tracks);
   cloudList.render(true);
@@ -3293,6 +3334,9 @@ let activeLanyard = null;
 let currentAuthRole = 'guest';
 let currentMemberName = '';
 let siteRequiresAuth = false;
+let gateShownForAuth = false;
+let swUpdatePending = false;
+let swUpdateVer = '';
 let dockInstance = null;
 function destroyPostcardLanyard() {
   if (activeLanyard) {
@@ -3525,22 +3569,29 @@ function saveSession() {
   }
 }
 
-async function restoreSession({ resolveAudio = true } = {}) {
+function hydrateSessionSync() {
   let saved = null;
   try {
     saved = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null');
   } catch {
     saved = null;
   }
-  if (saved?.cleared && !saved?.tracks?.length) return 'cleared';
-  if (!saved?.tracks?.length) return false;
-  if (saved.name === '本机音乐' && (saved.index == null || saved.index < 0)) return false;
+  if (saved?.cleared && !saved?.tracks?.length) {
+    return { status: 'cleared', saved: null, index: -1, elapsed: 0, restoredId: '' };
+  }
+  if (!saved?.tracks?.length) {
+    return { status: 'empty', saved: null, index: -1, elapsed: 0, restoredId: '' };
+  }
+  if (saved.name === '本机音乐' && (saved.index == null || saved.index < 0)) {
+    return { status: 'empty', saved: null, index: -1, elapsed: 0, restoredId: '' };
+  }
 
   const normalizedTracks = saved.tracks.map((x) => {
     const id = String(x?.id ?? '').replace(/^(163|wy)_/, '');
     return x && id !== String(x.id) ? { ...x, id } : x;
   });
   const index = Math.max(0, Math.min(saved.index ?? 0, normalizedTracks.length - 1));
+  const current = normalizedTracks[index] || null;
   store.set({
     // Same `163_` normalisation the favourites list gets on read: a session
     // saved while a chart was playing carries the prefixed ids too.
@@ -3549,37 +3600,57 @@ async function restoreSession({ resolveAudio = true } = {}) {
     playlistId: saved.id || null,
     upNext: Array.isArray(saved.upNext) ? saved.upNext : [],
     index,
-    track: normalizedTracks[index] || null,
+    track: current,
+    duration: Number(current?.duration) || 0,
   });
   queueList.render(true);
   paintContext();
-  if (!resolveAudio) return true;
-  const restoredId = String(normalizedTracks[index]?.id ?? '');
+  paintReadout();
+  return {
+    status: 'session',
+    saved,
+    index,
+    elapsed: Number(saved.elapsed) || 0,
+    restoredId: String(current?.id ?? ''),
+  };
+}
+
+async function resolveRestoredSessionAudio({ index = -1, elapsed = 0, restoredId = '' } = {}) {
+  if (index < 0) return;
   try {
     await engine.playIndex(index, { autoplay: false });
     // If the user already tapped a song while session restore was resolving,
     // never pause or seek over their active playback!
-    if (store.get().playing || String(store.get().track?.id ?? '') !== restoredId) {
-      return true;
+    if (store.get().playing || (restoredId && String(store.get().track?.id ?? '') !== restoredId)) {
+      return;
     }
-    const el = engine.element();
-    if (!el.paused) el.pause();
-    const at = Number(saved.elapsed) || 0;
+    const audioEl = engine.element();
+    if (!audioEl.paused) audioEl.pause();
+    const at = Number(elapsed) || 0;
     if (at > 3) {
       const applyRestoredSeek = () => {
-        if (String(store.get().track?.id ?? '') !== restoredId) return;
-        if (Number.isFinite(el.duration) && el.duration > 0 && at < el.duration * 0.95) {
+        if (restoredId && String(store.get().track?.id ?? '') !== restoredId) return;
+        if (Number.isFinite(audioEl.duration) && audioEl.duration > 0 && at < audioEl.duration * 0.95) {
           engine.seek(at);
         }
       };
-      if (Number.isFinite(el.duration) && el.duration > 0) {
+      if (Number.isFinite(audioEl.duration) && audioEl.duration > 0) {
         applyRestoredSeek();
       } else {
-        el.addEventListener('loadedmetadata', applyRestoredSeek, { once: true });
+        audioEl.addEventListener('loadedmetadata', applyRestoredSeek, { once: true });
       }
     }
   } catch {
     /* the track may have expired upstream */
+  }
+}
+
+async function restoreSession({ resolveAudio = true } = {}) {
+  const hydrated = hydrateSessionSync();
+  if (hydrated.status === 'cleared') return 'cleared';
+  if (hydrated.status !== 'session') return false;
+  if (resolveAudio) {
+    await resolveRestoredSessionAudio(hydrated);
   }
   return true;
 }
@@ -3981,6 +4052,7 @@ let lastPostcardMetal = 'silver';
 let activeCrewChar = localStorage.getItem('vplayer:passTheme') || 'crimson';
 let postcardCrewChar = localStorage.getItem('vplayer:identityTheme') || activeCrewChar;
 let mainStageLanyard = null;
+let mainStageLanyardPromise = null;
 let mainStageMode = localStorage.getItem('vplayer:stageMode') || 'lanyard';
 const storedFinish = localStorage.getItem('vplayer:passFinish');
 let activePassFinish = FINISHES[storedFinish] ? storedFinish : 'glossy';
@@ -4125,46 +4197,53 @@ function syncMainStagePass() {
   const coverUrl = t?.cover ? api.coverUrl(t.cover, 512) : undefined;
   syncStageFinishButton();
   if (!mainStageLanyard) {
-    mountLanyard(el.stageLanyardHost, {
-      frontImage: coverUrl,
-      backImage: coverUrl,
-      finish: activePassFinish,
-      strapColor: meta.themeColor,
-      metal: 'silver',
-      size: 0.76,
-      strapLength: 0.25,
-      transparentStage: true,
-      cardMeta: meta,
-      // engine.next() stays synchronous: iOS only lets audio start inside the
-      // gesture. Everything visual that follows is deferred (see bindStore), and
-      // the toast is gone — the card flying off is the feedback, and the toast
-      // forced an extra layout in the very frame the animation starts.
-      onFlingNext: () => {
-        engine.next();
-      },
-      onFlingPrev: () => {
-        if (store.get().elapsed > 3) engine.seek(0);
-        else engine.prev();
-      },
-      onPullToggle: () => {
-        engine.toggle();
-      },
-      onTearTicket: () => {
-        openTearTicketModal(true);
-      },
-      onDoubleTap: () => {
-        const cur = currentPlayingTrack();
-        if (!cur?.id) return;
-        toggleFav(cur);
-      },
-    }).then((ctrl) => {
-      if (mainStageMode !== 'lanyard') {
-        ctrl.destroy();
-        return;
-      }
-      mainStageLanyard = ctrl;
-      syncMainStageLanyardActivity();
-    }).catch(() => {});
+    if (!mainStageLanyardPromise) {
+      mainStageLanyardPromise = mountLanyard(el.stageLanyardHost, {
+        frontImage: coverUrl,
+        backImage: coverUrl,
+        finish: activePassFinish,
+        strapColor: meta.themeColor,
+        metal: 'silver',
+        size: 0.76,
+        strapLength: 0.25,
+        transparentStage: true,
+        cardMeta: meta,
+        // engine.next() stays synchronous: iOS only lets audio start inside the
+        // gesture. Everything visual that follows is deferred (see bindStore), and
+        // the toast is gone — the card flying off is the feedback, and the toast
+        // forced an extra layout in the very frame the animation starts.
+        onFlingNext: () => {
+          engine.next();
+        },
+        onFlingPrev: () => {
+          if (store.get().elapsed > 3) engine.seek(0);
+          else engine.prev();
+        },
+        onPullToggle: () => {
+          engine.toggle();
+        },
+        onTearTicket: () => {
+          openTearTicketModal(true);
+        },
+        onDoubleTap: () => {
+          const cur = currentPlayingTrack();
+          if (!cur?.id) return;
+          toggleFav(cur);
+        },
+      }).then((ctrl) => {
+        mainStageLanyardPromise = null;
+        if (mainStageMode !== 'lanyard') {
+          ctrl.destroy();
+          return null;
+        }
+        mainStageLanyard = ctrl;
+        syncMainStageLanyardActivity();
+        return ctrl;
+      }).catch(() => {
+        mainStageLanyardPromise = null;
+        return null;
+      });
+    }
   } else {
     mainStageLanyard.update({
       frontImage: coverUrl,
@@ -4180,6 +4259,7 @@ function setMainStageMode(mode) {
   try { localStorage.setItem('vplayer:stageMode', mainStageMode); } catch {}
   const isPassSkin = mainStageMode === 'lanyard';
   if (document.documentElement) {
+    document.documentElement.dataset.stageMode = mainStageMode;
     document.documentElement.dataset.passSkin = String(isPassSkin);
   }
   const preset = AI_CREW_CHARACTERS[activeCrewChar] || AI_CREW_CHARACTERS.crimson;
@@ -5948,28 +6028,62 @@ function bindEvents() {
     } catch {}
   };
 
-  async function gateSucceed() {
-    // Strip invite code from URL while keeping shared ?song=/?playlist=/?q= deep-links intact.
-    const nextUrl = cleanTargetUrl();
+  async function completeAuthSession(member, { isOwner = false, fromGate = false } = {}) {
+    gateShownForAuth = false;
     try { sessionStorage.removeItem('vane.pendingInvite'); } catch {}
-    el.loginGate.hidden = true;
+    cleanInviteLocation();
+    const docEl = document.documentElement;
+    if (docEl) {
+      delete docEl.dataset.preGate;
+      docEl.classList.remove('is-hydrating');
+    }
+    cloudTracks = [];
+    await refreshCloudLibrary();
+    try {
+      const cloudFavs = await api.memberFavorites();
+      if (cloudFavs.length) {
+        const have = new Set(store.get().favorites.map((f) => String(f.id)));
+        const merged = [...cloudFavs.filter((f) => !have.has(String(f.id))), ...store.get().favorites];
+        if (!sameTrackSnapshotList(store.get().favorites, merged)) {
+          store.set({ favorites: merged });
+          favList.render(true);
+          paintFavourites();
+        }
+      }
+    } catch {}
+    if (el.loginGate) el.loginGate.hidden = true;
+    if (el.gateSecret) el.gateSecret.value = '';
+    if (el.gateStatus) el.gateStatus.textContent = '';
+    if (el.ownerSecretInput) el.ownerSecretInput.value = '';
     syncMainStageLanyardActivity();
-    if (parseInviteFromLocation()) {
-      location.replace(nextUrl);
+    await paintMembership();
+    if (isOwner) paintStorage();
+    paintReadout();
+    const audioEl = engine.element?.();
+    if (audioEl && !audioEl.src && !store.get().playing && store.get().index >= 0) {
+      engine.playIndex(store.get().index, { autoplay: false }).catch(() => {});
+    }
+    if (isOwner) {
+      toast(member?.existing ? '已恢复 Owner' : '已认领 Owner');
+    } else if (!fromGate) {
+      toast(member?.recovered ? `欢迎回来，${member.name}` : `欢迎，${member?.name || '成员'}`);
     } else {
-      location.reload();
+      toast(member?.recovered ? `欢迎回来，${member.name}` : `已佩牌入场，${member?.name || '成员'}`);
     }
   }
+
   el.gateJoinBtn.addEventListener('click', async () => {
     const code = el.gateCode.value.trim().toUpperCase();
     if (!code) { el.gateStatus.textContent = '请输入邀请码或个人找回码'; return; }
     el.gateJoinBtn.disabled = true;
     el.gateStatus.textContent = '加入中…';
     try {
-      await api.joinWithInvite(code, el.gateName.value.trim(), el.gatePasskey?.value?.trim() || '');
-      gateSucceed();
+      const member = await api.joinWithInvite(code, el.gateName.value.trim(), el.gatePasskey?.value?.trim() || '');
+      el.gateStatus.textContent = '验证通过，正在加载乐库…';
+      await completeAuthSession(member, { isOwner: false, fromGate: true });
     } catch (err) {
       el.gateStatus.textContent = err.message;
+    } finally {
       el.gateJoinBtn.disabled = false;
     }
   });
@@ -5979,10 +6093,12 @@ function bindEvents() {
     el.gateClaimBtn.disabled = true;
     el.gateStatus.textContent = '认领中…';
     try {
-      await api.bootstrapOwner(secret, el.gateName.value.trim() || 'Owner');
-      gateSucceed();
+      const owner = await api.bootstrapOwner(secret, el.gateName.value.trim() || 'Owner');
+      el.gateStatus.textContent = '认领成功，正在加载乐库…';
+      await completeAuthSession(owner, { isOwner: true, fromGate: true });
     } catch (err) {
       el.gateStatus.textContent = err.message;
+    } finally {
       el.gateClaimBtn.disabled = false;
     }
   });
@@ -5998,29 +6114,8 @@ function bindEvents() {
         el.memberNameInput.value.trim(),
         el.memberPasskeyInput?.value?.trim() || ''
       );
-      try { sessionStorage.removeItem('vane.pendingInvite'); } catch {}
-      cleanInviteLocation();
-      if (el.loginGate) el.loginGate.hidden = true;
-      syncMainStageLanyardActivity();
-      await refreshCloudLibrary();
-      // Pull the member's cloud favourites into the local store (merge) AFTER libraryIds is populated.
-      try {
-        const cloudFavs = await api.memberFavorites();
-        if (cloudFavs.length) {
-          const have = new Set(store.get().favorites.map((f) => String(f.id)));
-          const merged = [...cloudFavs.filter((f) => !have.has(String(f.id))), ...store.get().favorites];
-          store.set({ favorites: merged });
-          favList.render(true);
-          paintFavourites();
-        }
-      } catch {}
+      await completeAuthSession(member, { isOwner: false, fromGate: false });
       el.joinStatus.textContent = `已加入 · ${member.name}`;
-      toast(member.recovered ? `欢迎回来，${member.name}` : `欢迎，${member.name}`);
-      paintMembership();
-      const audioEl = engine.element?.();
-      if (audioEl && !audioEl.src && !store.get().playing && store.get().index >= 0) {
-        engine.playIndex(store.get().index, { autoplay: false }).catch(() => {});
-      }
     } catch (err) {
       el.joinStatus.textContent = err.message;
     }
@@ -6104,25 +6199,8 @@ function bindEvents() {
     el.claimStatus.textContent = '认领中…';
     try {
       const owner = await api.bootstrapOwner(secret, el.memberNameInput.value.trim() || 'Owner');
-      cleanInviteLocation();
-      if (el.loginGate) el.loginGate.hidden = true;
-      syncMainStageLanyardActivity();
-      el.ownerSecretInput.value = '';
+      await completeAuthSession(owner, { isOwner: true, fromGate: false });
       el.claimStatus.textContent = owner.existing ? '已恢复 Owner' : '已成为 Owner';
-      await refreshCloudLibrary();
-      try {
-        const cloudFavs = await api.memberFavorites();
-        if (cloudFavs.length) {
-          const have = new Set(store.get().favorites.map((f) => String(f.id)));
-          const merged = [...cloudFavs.filter((f) => !have.has(String(f.id))), ...store.get().favorites];
-          store.set({ favorites: merged });
-          favList.render(true);
-          paintFavourites();
-        }
-      } catch {}
-      toast('已认领 Owner');
-      paintMembership();
-      paintStorage();
     } catch (err) {
       el.claimStatus.textContent = err.message;
     }
@@ -6162,10 +6240,17 @@ function bindEvents() {
 
   el.memberLogoutBtn.addEventListener('click', () => {
     api.setMemberToken('');
+    gateShownForAuth = false;
+    cloudTracks = [];
+    store.set({ libraryIds: new Set() });
+    if (store.get().playing) {
+      try { engine.element()?.pause(); } catch {}
+    }
     toast('已退出');
     paintMembership();
     if (siteRequiresAuth && el.loginGate) {
       closeScrim(el.settingsScrim);
+      document.documentElement.dataset.preGate = '1';
       el.loginGate.hidden = false;
       syncMainStageLanyardActivity();
       if (el.gateStatus) el.gateStatus.textContent = '';
@@ -7276,7 +7361,7 @@ function bindEvents() {
   // Settings resolver pick — mirrors the readout chip, both write store.resolver.
   el.lxTestBtn.addEventListener('click', async () => {
     el.lxTestBtn.disabled = true;
-    el.lxTestResult.textContent = '正在深度验证 14 节点与三平台（搜索 / 歌词 / 播放与入库）…';
+    el.lxTestResult.textContent = '正在深度验证高可用节点池与三平台（搜索 / 歌词 / 播放与入库）…';
     try {
       const r = await api.lxTest('', 'exhigh');
       const lines = r.results.map((x) => {
@@ -7662,11 +7747,21 @@ function bindStore() {
 }
 
 async function boot() {
+  const docEl = document.documentElement;
+  const finishBootHydration = () => {
+    if (!docEl) return;
+    docEl.classList.remove('is-hydrating');
+    const releaseTransitionLock = () => docEl.classList.remove('is-booting');
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => requestAnimationFrame(releaseTransitionLock));
+    } else {
+      setTimeout(releaseTransitionLock, 32);
+    }
+  };
+
   engine.init();
   dial.init();
   lyrics.init();
-  syncCrewCharButtons(activeCrewChar);
-  setMainStageMode(mainStageMode);
   buildQualityPicker({
     host: el.dlQualityPick,
     note: el.dlQualityNote,
@@ -7729,12 +7824,6 @@ async function boot() {
   el.sourcePick.querySelectorAll('button').forEach((b) =>
     b.setAttribute('aria-pressed', String(b.dataset.source === store.get().source))
   );
-  // A session saved before lyrics became the dial's other face may still name it.
-  showView(VIEWS.includes(store.get().view) ? store.get().view : 'queue');
-  setSearchNote('搜点什么', '歌名、歌手，或者直接粘一个歌曲 ID');
-  showLibrarySection('fav');
-  paintTransport();
-  paintVolume();
 
   // Shared links: ?playlist= / ?song= / ?q=
   const params = new URLSearchParams(location.search);
@@ -7743,41 +7832,12 @@ async function boot() {
   const sharedQuery = params.get('q');
   // Manifest shortcuts open straight into a view.
   const sharedView = params.get('view');
-  if (sharedView && VIEWS.includes(sharedView)) {
-    showView(sharedView);
-    raisePanel(true);
-  }
+  const keepSharedView = Boolean(sharedView && VIEWS.includes(sharedView));
 
-  const APP_BUILD_VER_EARLY = 'V174';
-  const verBadgeEarly = document.querySelector('#settingsScrim .vr');
-  if (verBadgeEarly) {
-    verBadgeEarly.textContent = `VANE · ${APP_BUILD_VER_EARLY}`;
-  }
-  await refreshOfflineIds().catch(() => {});
-  const hasSavedToken = Boolean(api.memberToken());
-  const healthPromise = api
-    .health()
-    .catch(() =>
-      new Promise((r) => setTimeout(r, 1200))
-        .then(() => api.health())
-        .catch(() => null)
-    );
-
-  if (sharedPlaylist) {
-    el.playlistInput.value = sharedPlaylist;
-    await loadPlaylistFromInput();
-  } else if (sharedSong) {
-    el.searchInput.value = sharedSong;
-    showView('search');
-    await runSearch();
-  } else if (sharedQuery) {
-    el.searchInput.value = sharedQuery;
-    showView('search');
-    await runSearch();
-  } else {
-    const keepSharedView = Boolean(sharedView && VIEWS.includes(sharedView));
-    const restored = await restoreSession({ resolveAudio: hasSavedToken });
-    if (restored === true || restored === 'cleared') {
+  let hydratedSession = { status: 'empty', index: -1, elapsed: 0, restoredId: '' };
+  if (!sharedPlaylist && !sharedSong && !sharedQuery) {
+    hydratedSession = hydrateSessionSync();
+    if (hydratedSession.status === 'session' || hydratedSession.status === 'cleared') {
       if (!keepSharedView) showView('queue');
     } else if (store.get().favorites.length) {
       if (!keepSharedView) showView('library');
@@ -7806,21 +7866,75 @@ async function boot() {
       paintContext();
       paintReadout();
       if (!keepSharedView) showView('queue');
-      if (hasSavedToken) {
-        engine.playIndex(0, { autoplay: false }).catch(() => {});
-      }
+      hydratedSession = { status: 'starter', index: 0, elapsed: 0, restoredId: String(starter[0].id) };
     }
+  } else {
+    showView(VIEWS.includes(store.get().view) ? store.get().view : 'queue');
   }
+  if (keepSharedView) {
+    showView(sharedView);
+    raisePanel(true);
+  }
+
+  setSearchNote('搜点什么', '歌名、歌手，或者直接粘一个歌曲 ID');
+  if (store.get().view !== 'library' || hydratedSession.status === 'session') {
+    showLibrarySection('fav');
+  }
+  paintTransport();
+  paintVolume();
   paintFavourites();
   paintContext();
   paintReadout();
+  syncCrewCharButtons(activeCrewChar);
+  // Mount 3D Lanyard / Dial AFTER synchronous session store hydration so Frame 1
+  // draws the real active track + cover rather than "Nothing on the air".
+  setMainStageMode(mainStageMode);
+
+  const APP_BUILD_VER = 'V175';
+  const verBadgeEarly = document.querySelector('#settingsScrim .vr');
+  if (verBadgeEarly) {
+    verBadgeEarly.textContent = `VANE · ${APP_BUILD_VER}`;
+  }
+
+  if (docEl?.dataset?.preGate === '1' && el.loginGate) {
+    el.loginGate.hidden = false;
+  }
+
+  if (!sharedPlaylist && !sharedSong && !sharedQuery && mainStageMode === 'lanyard' && mainStageLanyardPromise) {
+    await Promise.race([mainStageLanyardPromise, new Promise((r) => setTimeout(r, 380))]);
+  }
+  finishBootHydration();
   sessionReady = true;
 
-  let gateShownForAuth = false;
+  const hasSavedToken = Boolean(api.memberToken());
+  const healthPromise = api
+    .health()
+    .catch(() =>
+      new Promise((r) => setTimeout(r, 1200))
+        .then(() => api.health())
+        .catch(() => null)
+    );
+
+  if (sharedPlaylist) {
+    el.playlistInput.value = sharedPlaylist;
+    await loadPlaylistFromInput();
+  } else if (sharedSong) {
+    el.searchInput.value = sharedSong;
+    showView('search');
+    await runSearch();
+  } else if (sharedQuery) {
+    el.searchInput.value = sharedQuery;
+    showView('search');
+    await runSearch();
+  }
+
+  refreshOfflineIds().catch(() => {});
+
   api.setUnauthorizedHandler((sentAuth = true) => {
     if (gateShownForAuth) return;
     gateShownForAuth = true;
     if (sentAuth) api.setMemberToken('');
+    if (docEl) docEl.dataset.preGate = '1';
     el.loginGate.hidden = false;
     syncMainStageLanyardActivity();
     if (el.gateStatus) {
@@ -7829,24 +7943,46 @@ async function boot() {
   });
 
   const applyHealth = (h) => {
-    if (!h) return;
+    if (!h) {
+      if (docEl?.dataset?.preGate === '1' && !hasSavedToken) {
+        finishBootHydration();
+      }
+      return;
+    }
     siteRequiresAuth = Boolean(h.authRequired);
+    try {
+      localStorage.setItem('vane:authRequired', siteRequiresAuth ? '1' : '0');
+    } catch {}
     store.set({
       fallbackAvailable: h.fallbackConfigured !== false,
       libraryAvailable: Boolean(h.libraryConfigured),
     });
     // Gate the app if this deployment requires membership and we're not signed in.
     const mustGate = Boolean(h.authRequired && !h.signedIn);
+    if (mustGate && api.memberToken()) {
+      api.setMemberToken('');
+      if (el.gateStatus) {
+        el.gateStatus.textContent = '通行凭证已失效，请凭原邀请码与昵称重新佩牌';
+      }
+    }
+    if (docEl) {
+      if (mustGate) docEl.dataset.preGate = '1';
+      else delete docEl.dataset.preGate;
+    }
     el.loginGate.hidden = !mustGate;
     syncMainStageLanyardActivity();
     if (!mustGate && /^(?:\/(?:REC-)?[A-Za-z0-9]{4}-[A-Za-z0-9]{4})\/?$/.test(location.pathname)) {
       try { history.replaceState(null, '', '/'); } catch {}
     }
-    if (!mustGate && !hasSavedToken) {
+    if (!mustGate && !sharedPlaylist && !sharedSong && !sharedQuery) {
       const audioEl = engine.element?.();
       const sNow = store.get();
       if (audioEl && !audioEl.src && !sNow.playing && sNow.index >= 0) {
-        engine.playIndex(sNow.index, { autoplay: false }).catch(() => {});
+        if (hydratedSession.status === 'session') {
+          resolveRestoredSessionAudio(hydratedSession);
+        } else {
+          engine.playIndex(sNow.index, { autoplay: false }).catch(() => {});
+        }
       }
     }
     (async () => {
@@ -7882,17 +8018,26 @@ async function boot() {
   // Look for library additions at launch and whenever the app comes back into
   // view. This calls /api/library, which is free — it reads D1, not the metered
   // upstream — so it can be done casually.
-  const APP_BUILD_VER = 'V174';
   const verBadge = document.querySelector('#settingsScrim .vr');
   if (verBadge) {
     verBadge.textContent = `VANE · ${APP_BUILD_VER}`;
     verBadge.style.cursor = 'pointer';
     verBadge.title = '点击检查并刷新最新版本';
-    verBadge.addEventListener('click', () => {
-      if ('serviceWorker' in navigator) {
-        navigator.serviceWorker.getRegistration().then((reg) => reg?.update()).catch(() => {});
+    verBadge.addEventListener('click', async () => {
+      if (swUpdatePending) {
+        location.reload();
+        return;
       }
-      toast(`当前已是最新版本 · VANE ${APP_BUILD_VER}`);
+      if ('serviceWorker' in navigator) {
+        const reg = await navigator.serviceWorker.getRegistration().catch(() => null);
+        await reg?.update().catch(() => {});
+        if (reg?.waiting) {
+          location.reload();
+          return;
+        }
+      }
+      if (swUpdatePending) location.reload();
+      else toast(`当前已是最新版本 · VANE ${APP_BUILD_VER}`);
     });
   }
 
@@ -7921,22 +8066,26 @@ async function boot() {
 
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
     const hadController = Boolean(navigator.serviceWorker.controller);
-    let reloading = false;
-    navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (!hadController || reloading) return;
-      reloading = true;
-      if (store.get().playing || engine.holdingSession()) {
-        const unsub = store.on(['playing'], () => {
-          if (!store.get().playing && !engine.holdingSession()) {
-            unsub();
-            location.reload();
-          }
-        });
-        return;
+    const markUpdateReady = (ver = '') => {
+      swUpdatePending = true;
+      if (ver) swUpdateVer = String(ver).toUpperCase();
+      if (verBadge) {
+        verBadge.textContent = swUpdateVer ? `VANE · ${APP_BUILD_VER} → ${swUpdateVer}` : `VANE · ${APP_BUILD_VER} · 有新版本`;
       }
-      location.reload();
+    };
+    navigator.serviceWorker.addEventListener('message', (e) => {
+      if (e.data?.type === 'VANE_UPDATE_AVAILABLE') {
+        markUpdateReady(e.data.version);
+      }
     });
-    navigator.serviceWorker.register('/sw.js?v=v174', { updateViaCache: 'none' }).then((reg) => {
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      // Never ambush-reload mid-boot; mark update ready only when a *different* build controller activates.
+      if (!hadController) return;
+      const ctrlUrl = navigator.serviceWorker.controller?.scriptURL || '';
+      if (ctrlUrl.includes(`v=${APP_BUILD_VER.toLowerCase()}`)) return;
+      markUpdateReady();
+    });
+    navigator.serviceWorker.register('/sw.js?v=v175', { updateViaCache: 'none' }).then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
   }

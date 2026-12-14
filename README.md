@@ -1,140 +1,142 @@
-# VPlayer (`v166`)
+# VPlayer (`v175`)
 
-一个基于 Cloudflare Pages + Workers + D1 + R2 的沉浸式风向标（Vane）PWA 音乐播放器，从 [CPlayer](https://github.com/ChKSz/CPlayer) 重构演进而来。
+一个基于 Cloudflare Pages + Workers + D1 + R2 的沉浸式风向标（Vane）& 3D 物理挂绳铭牌 PWA 音乐播放器，从 [CPlayer](https://github.com/ChKSz/CPlayer) 重构演进而来。
 
-**线上地址**: [vplayer4.pages.dev](https://vplayer4.pages.dev)
+**线上地址**: [vane4.cc.cd](https://vane4.cc.cd) / [vplayer4.pages.dev](https://vplayer4.pages.dev)
 
 ## 功能概览
 
-### 播放与多源容灾
-- **三源搜索与智能回退**：支持网易云音乐、QQ 音乐、酷狗音乐三源搜索与跨源同名歌曲智能匹配（12 节点内置落雪/GD/Meting/NCM 混合音源池自动容灾，免 `MUSIC_API_KEY` 亦可开箱即用）。
-- **六档蒲福风级音质**：`自动` / `128k 轻风` / `320k 强风` / `无损 FLAC 大风` / `192kHz/24bit 狂风` / `超清母带 飓风`，在播放界面徽章一键切换。
+### 播放与高可用多源容灾
+- **三源搜索与 7 节点 `LX_POOL` 智能容灾**：支持网易云音乐、QQ 音乐、酷狗音乐三源搜索、封面补全与跨源同名歌曲智能匹配；后端内置 7 个实测高可用解析节点（`meting-qijieya`、`meting-injahow`、`gd-api`、`meting-pentsuo`、`qq-vkey`、`kugou-direct`、`meting-duanjinglin`），免 `MUSIC_API_KEY` 亦可开箱即用。
+- **EWMA 健康评分、主源熔断与自定义音源管理**：L1 内存 + L2 D1（`source_health` / `custom_sources`）持久化记录节点延迟、成功率与指数熔断冷却；支持主源失败自动熔断 0ms 绕行、站长一键全域验真与全链路三平台测活（`/api/lxtest?deep=1`）、动态优选最快节点（`/api/sources/probe`）及自定义节点热启停。
+- **六档蒲福风级音质**：`自动` / `128k 轻风` / `320k 强风` / `无损 FLAC 大风` / `192kHz/24bit 狂风` / `超清母带 飓风`，支持高音质不可用时自动平滑降级与音频完整性校验（拒绝 30 秒试听片段与空 vkey 占位链接）。
 - **风眼全屏沉浸歌词（VANE Eye）**：
-  - **右下探入式风眼背景表盘**：放大至视口 1.7 倍的风向标表盘从右下角探入背景，刻度、流金进度弧与指针随音乐实时旋转，与主页视觉一脉相承。
-  - **小字居中 + 当前行平滑放大 + 行内逐字流金上浮**：未唱到行保持 `17px` 柔和半透明居中排布（无高斯模糊伪影与换行重排闪烁）；唱到当前行（`.lyric.is-active`）平滑放大至 `26px` 粗体，并叠加字符级（`.ch`）从左到右流金染色、微幅上浮跳动与暖金光晕。
-  - **长间奏三点呼吸指示**：两句歌词间隔较长时自动浮现三枚金色圆点依次点亮与放大呼吸。
-  - **顶部方位角读数与任意状态跳播**：顶部展示单行「曲名 · 歌手」与金色等宽方位角时间（如 `NE 055° · 0:41`）；手动上下滑动歌词浮现 `▶ 1:23 · 跳播` 胶囊（3 秒无操作自动归位），无论当前处于播放中、暂停态、冷启动未播态还是 iOS 锁屏保活态，点击跳播胶囊或任意歌词行均在手势内同步定位并立即发声（`engine.seekAndPlay()`）。
+  - **右下探入式风眼背景表盘**：放大至视口 1.7 倍的风向标表盘从右下角探入背景，刻度、流金进度弧与指针随音乐实时旋转。
+  - **小字居中 + 当前行平滑放大 + 行内逐字流金上浮**：未唱到行柔和半透明居中排布（零重排闪烁）；当前行（`.lyric.is-active`）放大并叠加字符级（`.ch`）流金染色、微幅上浮与暖金光晕，长间奏自动显示三点呼吸指示。
+  - **顶部方位角读数与任意状态跳播**：手动滑动歌词浮现 `▶ 1:23 · 跳播` 胶囊，无论播放中、暂停、冷启动还是 iOS 锁屏保活态，点击任意歌词行均在手势内同步定位并立即发声（`engine.seekAndPlay()`）。
 - **多平台官方热榜**：
-  - **网易云音乐（精选 4 大常见榜）**：`飙升榜` (`19723756`)、`热歌榜` (`3778678`)、`新歌榜` (`3779629`)、`原创榜` (`2884035`)。
-  - **QQ 音乐热榜**：`QQ 热歌榜` (`qq:26`)、`QQ 飙升榜` (`qq:62`)、`QQ 新歌榜` (`qq:27`)、`QQ 流行指数` (`qq:4`)。
-  - **酷狗音乐热榜**：`酷狗 TOP500` (`kg:8888`)、`酷狗 飙升榜` (`kg:6666`)、`酷狗 热歌榜` (`kg:52144`)。
+  - **网易云音乐**：`飙升榜` (`19723756`)、`热歌榜` (`3778678`)、`新歌榜` (`3779629`)、`原创榜` (`2884035`)。
+  - **QQ 音乐**：`QQ 热歌榜` (`qq:26`)、`QQ 飙升榜` (`qq:62`)、`QQ 新歌榜` (`qq:27`)、`QQ 流行指数` (`qq:4`)。
+  - **酷狗音乐**：`酷狗 TOP500` (`kg:8888`)、`酷狗 飙升榜` (`kg:6666`)、`酷狗 热歌榜` (`kg:52144`)（英文榜曲自动补全翻译歌词）。
 
-### 收藏与云端共享库
-- **增量收藏同步**：每次收藏/取消收藏作为幂等增量（`add` / `remove`）自动同步至 D1，支持离线操作入队与多端合并。
-- **R2 云端音乐库**：音频字节跨设备共享存储、Range 断点播放、一键全部入库、一键从云端恢复到收藏。
-- **精简折叠设置面板**：常规播放、音质、离线配额与外观设置直观呈现；站长专属的邀请码生成、成员管理、曲库维护及酷狗控制台提取脚本统一收纳在默认折叠的「高级与站长管理」折叠区中。
+### 3D 物理挂绳铭牌与双态舞台 (`lanyard.js`)
+- **双舞台切换（3D 铭牌 / 经典表盘）**：主舞台可在实时物理垂摆的 3D Crew Pass 铭牌与经典天文风向标表盘之间一键切换，持久化保存模式与配色。
+- **9 款主题配色与 4 种卡面材质**：支持 `crimson / cobalt / lavender / terracotta / amethyst / indigo / moonstone / slate / amber` 9 款主题色，及 `高定原卡` / `全息闪卡` / `流光银卡` / `暗夜黑金` 4 种材质光影与 WebGL 光学反射着色器。
+- **挂绳交互手势**：左右甩动切歌、短下拉暂停/播放、继续深拉触发撕票动效生成歌词纪念票根（支持 `3D 全息铭牌 / 撕歌词票 / 2D 海图签` 导出分享）、轻点翻面查看实时词谱、双击收藏。
 
-### 离线与 PWA
-- **IndexedDB 离线存储**：支持 `512M / 2G / 8G / 不限` 配额管理、LRU 自动淘汰、Range 断点续传与持久化存储申请（默认关闭自动全量缓存，避免挤占手机空间）。
-- **移动端五栏贴底导航**：`歌词 / 队列 / 搜索 / 收藏 / 榜单` 吸底导航条（`height: calc(56px + env(safe-area-inset-bottom))` 零缝隙贴合 iOS 主屏幕底部安全区），搜索与收藏面板内置二级筛选/排序栏。
-- **Service Worker 平滑热更新**：三端版本号（`public/index.html`、`public/sw.js`、`public/src/main.js`）严格对齐（当前 `v166`），版本升级时通过 `reg.update()` + `SKIP_WAITING` 原地平滑接管并保留离线缓存，绝不调用 `unregister()` 破坏离线可用性。
+### 成员系统、收藏同步与 R2 云端曲库
+- **安全邀请码与防撞名恢复（`_members.js`）**：支持生成 `1 次 / 5 次 / 不限次` 邀请码、可选重入暗号（SHA-256 `pin_hash`）与个人找回码（`REC-XXXX-XXXX`，含历史单次码成员重登自动补全找回码）、防撞名隔离与 Owner 后台站长认领。
+- **增量收藏同步与云端曲库**：收藏变更作为幂等增量（`add` / `remove` / `removeNames`）自动同步至 D1；R2 共享曲库支持 Range 断点续传、入库去重、成员待审配额队列及一键从云端恢复到收藏。
+- **精简折叠设置面板**：成员身份卡、找回码/暗号设置、音源矩阵与站长管理控制台（邀请码生成、成员管理、待审队列、曲库诊断清理）默认折叠收纳，零信息过载。
+
+### 离线存储与 iOS PWA 零闪烁冷启体验 (`v175`)
+- **首帧前同步预绘（`public/src/boot-ios.js` 前置 `<head>`）**：在样式表与 `<body>` 绘制前同步注入用户保存的主题色（`--crew-*`）、舞台模式（`data-stage-mode` / `data-pass-skin`）、`theme-color`、`--app-h` 与未登录门禁预态（`data-pre-gate="1"`），彻底避免先闪白/暗黑底、先闪默认绯红色、先闪播放器再跳出登录页的视觉跳变。
+- **原子水合显示（`is-hydrating` + `is-booting`）**：在 `main.js` 内将 `hydrateSessionSync()` 前置到 `setMainStageMode()` 之前，先恢复上次曲目与队列并等待首帧 3D 铭牌就绪，再整帧显影并解锁过渡，消除冷重开时的 `no signal` / `Nothing on the air` / 图标闪烁；同时修复 `ResizeObserver` 在尺寸与 DPR 未变时重复 `renderer.setSize()` 造成的 WebGL 闪屏，并将登录/认领改为原地会话切换（`completeAuthSession()`）不刷新整页。
+- **Service Worker 零阻塞热更新（`public/sw.js` `vplayer-runtime-v175`）**：对已缓存导航 HTML 与当前构建版本静态模块（CSS/JS）采用缓存优先 + 后台校验（SWR），大幅缩短从后台关闭再重开的加载时间；移除 `controllerchange` 启动期自动整页 `location.reload()` 劫持，改为设置页版本徽章就绪提示或下次冷启动自动生效。
+- **IndexedDB 离线存储**：支持 `512M / 2G / 8G / 不限` 配额、LRU 淘汰与完整性校验，默认关闭自动全量缓存（`auto_offline_v3`）。
 
 ## 零回归研发与迭代规范（Non-Regression Engineering Specification）
 
-为确保后续任何 Bug 修复或新功能开发**绝对不会破坏已有正常使用的功能**，本项目实行以下强制性工程规范：
+为确保后续任何修改**不破坏已有核心功能**，每次迭代完成后必须运行自动化门禁检查（全部 0 错误通过）：
 
-### 1. 提交与打包前必跑的六道自动化门禁 (`npm run check`)
-
-任何代码修改完成后，必须完整执行 `npm run check` 并确保 **0 Error、0 Warning、全部测试 100% 通过**：
+### 1. 六道自动化门禁 (`npm run check`)
 
 ```bash
 npm run check
 ```
 
-`npm run check` 依次串联以下 6 道硬性检查：
+无外部依赖的离线/CI 环境下也可直接执行核心 Node 检查与全套契约/单测：
+
+```bash
+for f in public/src/*.js public/sw.js functions/api/*.js scripts/*.mjs test/*.mjs; do node --check "$f" || exit 1; done
+node scripts/check-store-contract.mjs
+node scripts/check-schema.mjs
+node scripts/check-sync-start.mjs
+node test/permissions.test.mjs
+node test/charts.test.mjs
+node test/eviction.test.mjs
+node test/lyric-cache.test.mjs
+```
 
 | 序号 | 检查脚本 | 防御的回归问题 |
 | :--- | :--- | :--- |
-| **1** | `eslint . --max-warnings=0` | 拦截 `no-undef` 跨函数作用域引用错误、未定义变量与死代码 |
-| **2** | `node scripts/build-icons.mjs` | 校验并同步 `public/index.html` 内置的 26 个 SVG 精灵图标字形 |
-| **3** | `node scripts/check-dom-contract.mjs` | 校验前端 4 个源码模块引用的全部 297 个 DOM ID 与 `document.querySelector` 选择器在 `index.html` 中 100% 存在且唯一；校验所有 `<details>` 默认闭合（无 `open` 属性）；**强制校验 `index.html`、`sw.js`、`main.js` 三端版本号一致且不含 `.unregister()`** |
-| **4** | `node scripts/check-store-contract.mjs` | 校验 `store.js` 的 35 个状态键与全仓 470+ 处读写订阅完全闭合，杜绝键名拼写错误 |
-| **5** | `node scripts/check-schema.mjs` | 在真实 `node:sqlite` 引擎上执行两遍 `schema.sql`，验证建表/迁移语句 100% 幂等且不含 D1 禁用的复合查询语法 |
-| **6** | `node scripts/check-sync-start.mjs` + `npm test` | 静态校验 `engine.js` 的 iOS 锁屏同步起播窗口不变量，并运行 6 大测试套件共 **136 项单元测试** |
+| **1** | `eslint . --max-warnings=0` | 拦截 `no-undef` 跨作用域引用错误、未定义变量与死代码 |
+| **2** | `node scripts/build-icons.mjs` | 校验并同步 `public/index.html` 内置的 29 个 SVG 精灵图标字形（`#i-*`） |
+| **3** | `node scripts/check-dom-contract.mjs` | 校验前端源码引用的全部 373 个 DOM ID 与选择器在 `index.html` 中 100% 存在且唯一、所有 `<details>` 默认闭合，且 **`index.html`、`boot-ios.js`、`sw.js`、`main.js` 四端版本号严格对齐且不含 `.unregister()`** |
+| **4** | `node scripts/check-store-contract.mjs` | 校验 `store.js` 的 35 个状态键与客户端读写订阅完全闭合 |
+| **5** | `node scripts/check-schema.mjs` | 在真实 `node:sqlite` 引擎上双遍执行 `schema.sql`，验证建表/迁移语句 100% 幂等 |
+| **6** | `node scripts/check-sync-start.mjs` + `npm test` | 静态校验 `engine.js` 的 iOS 锁屏同步起播不变量，并运行 7 大测试套件共 **155 项单元测试**（无 `jsdom` 环境可运行其中的 78 项纯 Node/API 测试） |
 
 ### 2. 核心模块修改红线（严禁回退的既有契约）
 
 1. **音频引擎与 iOS 锁屏红线 (`public/src/engine.js`)**
    - **同步起播窗口不可破**：`playIndex()` 在命中预热缓存（`warmGet`）或云端直连时，必须在第一个 `await` 之前同步执行 `audio.src = ...` 与 `audio.play()`；MediaSession 的 `play`、`pause`、`previoustrack`、`nexttrack` 处理器严禁声明为 `async`。
-   - **锁屏与中途断流严禁误切歌**：当曲目已播放超过 2 秒（`isMidSong`）或处于锁屏后台（`document.visibilityState === 'hidden'`）时，遇到网络波动或流截断必须优先同步重连当前曲目并跳回断点（`pausedAt`），**严禁调用 `skipBroken()` 自动跳到下一首**。
-   - **峰值时长保护不可删**：必须维护单曲峰值时长 `peakDuration` 与 `expectedTrackDuration()`，禁止 `durationchange` 在流截断时将 `store.duration` 改小。
-   - **自动切歌防重入锁不可破**：`timeupdate` 曲末预切歌与 `ended` 事件必须通过 `fromAutoAdvance` 和 `lastAutoAdvanceAt` 互斥，且 `playIndex` 在 `fromAutoAdvance: true` 时不得同步清空 `advancing` 标志。
-2. **全屏歌词与移动端视口布局红线 (`public/src/lyrics.js`、`public/styles/vane.css`)**
-   - **底部五栏导航贴底**：移动端 `.mobile-nav` 必须保持 `position: fixed; left: 0; right: 0; bottom: 0; height: calc(56px + env(safe-area-inset-bottom))` 与 `padding-bottom: env(safe-area-inset-bottom)`，严禁叠加多余底部外边距导致悬空。
-   - **全屏歌词零重排闪烁**：歌词行激活切换时仅通过 `.is-active` 的 `font-size` / `opacity` 过渡与行内 `.ch` 字符 `transform` / `color` 更新实现，严禁对 `.lyric` 使用 `transform: scale()` 或在 `timeupdate` 中重建整表 DOM；后台/锁屏时自动暂停 `requestAnimationFrame` 循环。
-   - **面板与二级搜索工具条**：切换移动端底部五栏（队列/搜索/收藏/榜单）时，必须同步设置 `document.body.dataset.mobilePanel = 'drawer'` 并联动 `#favSearchBar` / `#queueActionsBar` 的显隐。
+   - **锁屏与中途断流严禁误切歌**：播放超过 2 秒（`isMidSong`）或处于后台锁屏时遇到流截断优先原地重连定位，**严禁调用 `skipBroken()` 跳到下一首**。
+   - **峰值时长与防重入锁**：维护 `peakDuration` 与 `expectedTrackDuration()`，并通过 `fromAutoAdvance` 和 `lastAutoAdvanceAt` 防止 `timeupdate` 与 `ended` 双重切歌。
+2. **PWA 零闪烁冷启红线 (`public/index.html`、`public/src/boot-ios.js`、`public/sw.js`、`public/src/main.js`、`public/src/lanyard.js`)**
+   - `<script src="/src/boot-ios.js?v=v...">` 必须保留在 `<head>` 中并先于 `/styles/vane.css` 加载（受 CSP `script-src 'self'` 约束，勿改回内联脚本）。
+   - `main.js` 的 `boot()` 必须先调用 `hydrateSessionSync()` 再调用 `setMainStageMode()`，确保 3D 铭牌或表盘首帧即渲染恢复曲目。
+   - `sw.js` 升级版本时必须同步对齐 `index.html`（`data-app-version` 与资源 `?v=`）、`boot-ios.js`（`VER`）、`sw.js`（`CACHE` / `BUILD_TAG`）与 `main.js`（`APP_BUILD_VER` / `/sw.js?v=`），且禁止在 `controllerchange` 中无条件触发启动期 `location.reload()`。
 3. **安全与鉴权红线 (`functions/api/[[path]].js`、`functions/api/_members.js`、`public/src/api.js`)**
-   - 外部流与封面代理（`/api/stream`、`/api/image`）必须经过 `isPrivateHost`（含 `100.64.0.0/10` CGNAT、十进制/十六进制 IP、`::ffff:` IPv4-mapped IPv6 拦截）校验；`/api/image` 必须强制校验 `image/*` MIME 白名单并返回 `x-content-type-options: nosniff`。
-   - `OWNER_SECRET` 校验必须保持恒定时间比较，邀请码兑换 `UPDATE` 必须携带 `AND (max_uses = 0 OR used < max_uses)` 原子条件；前端所有 API 请求遇到 `401` 必须触发 `onUnauthorized()`。
+   - `/api/stream` 与 `/api/image` 必须通过 `isPrivateHost`（含 CGNAT、十/十六进制 IP、`::ffff:` IPv6 与重定向目标检查）及 MIME 白名单校验。
+   - `OWNER_SECRET` 使用恒定时间比较；邀请码兑换使用原子 `UPDATE ... AND (max_uses = 0 OR used < max_uses)`；`api.js` 所有 `401` 分支均需传回 `Boolean(memberToken())` 以准确区分掉线与未登录状态。
 4. **测试先行与回归单测只增不减**
-   - 每次修复 Bug 或新增特性，必须在 `test/` 对应测试文件中补充回归用例，确保同一问题永不复发。
+   - 每次修复问题或新增特性，必须在 `test/` 中补充对应回归用例。
 
 ## 架构
 
 ```
 public/
-├── index.html            # Shell + SVG 图标精灵 + 自定义 vane 标志 + 风眼全屏歌词与五栏导航
-├── styles/vane.css       # Vane 设计系统 + 桌面/移动响应式布局
-├── sw.js                 # Service Worker（平滑热更新 + 离线缓存）
+├── index.html            # Shell + 29 个 SVG 图标精灵 + 铭牌门禁 + 风眼全屏歌词与五栏导航
+├── _headers              # CSP（script-src 'self'）与安全响应头
+├── styles/vane.css       # Vane 设计系统 + 9 色 Pass Skin + 防闪烁启动状态规则
+├── sw.js                 # Service Worker（SWR 导航与版本化资源 0ms 复用 + 封面缓存 LRU）
 ├── manifest.webmanifest  # PWA 配置（viewport-fit=cover）
 ├── src/
-│   ├── store.js          # 状态管理（按 key 订阅 + 持久化偏好 + 历史栈）
-│   ├── api.js            # API 客户端 + 多平台榜单 + IndexedDB 歌词缓存 + LRC 解析
+│   ├── boot-ios.js       # <head> 前置首帧预绘（视口 / 主题色 / 舞台模式 / preGate / 水合保护）
+│   ├── store.js          # 状态管理（35 个状态键 + 按 key 订阅 + 持久化偏好 + 历史栈）
+│   ├── api.js            # API 客户端 + 多平台榜单 + IndexedDB 歌词缓存 + LRC 解析 + 401 统一拦截
 │   ├── engine.js         # 音频引擎（iOS 锁屏保活 / 同步起播 / 断流续播 / 防误切歌）
 │   ├── dial.js           # 表盘（拖拽 seek / 行波风羽 / 封面色调提取）
-│   ├── list.js           # 虚拟滚动列表（队列 / 搜索 / 收藏 / 榜单共用）
+│   ├── lanyard.js        # 3D 物理挂绳铭牌（WebGL 材质着色器 / 手势甩切撕票 / 零闪烁 resize 守卫）
+│   ├── glass-icons.js    # 底部液态玻璃导航底座增强组件
+│   ├── dock.js           # 桌面辅助底座与菜单控制器
+│   ├── list.js           # 虚拟滚动列表（队列 / 搜索 / 收藏 / 云端 / 榜单共用）
 │   ├── lyrics.js         # 风眼全屏歌词（1.7x 背景表盘 / 居中放大 / 逐字流金上浮 / 跳播起播）
-│   ├── main.js           # 组装：DOM 绑定 / 播放模型 / 手势 / 抽屉面板 / 批量导入
+│   ├── main.js           # 主装配（同步会话水合 / 原地鉴权切换 / 播放模型 / 手势 / 设置控制台）
 │   └── offline.js        # IndexedDB 离线（增量落盘 / 续传 / LRU / 标签读取 / 导入）
 functions/api/
-├── [[path]].js           # Pages Function：API 代理 + 多平台热榜 + 12 节点音源池 + SSRF 防护
+├── [[path]].js           # Pages Function：API 代理 + 多平台热榜 + 7 节点高可用池 + SSRF 防护
 ├── _library.js           # R2 + D1 服务端音乐库（Range 播放 / 审核队列 / LRU 淘汰）
-├── _members.js           # 成员与邀请码鉴权（恒定时间校验 / 并发安全兑换 / 增量收藏同步）
+├── _members.js           # 成员与邀请码鉴权（恒定时间校验 / 并发安全兑换 / REC- 找回与暗号保护）
 └── _lyrics.js            # D1 服务端歌词持久缓存
 scripts/
 ├── build-icons.mjs       # Lucide SVG 图标精灵构建与引用检查
-├── check-dom-contract.mjs# DOM ID / 选择器 / <details> / 三端版本号一致性检查
+├── check-dom-contract.mjs# DOM ID / 选择器 / <details> / 四端版本号一致性检查
 ├── check-store-contract.mjs # Store 状态键读写契约检查
 ├── check-schema.mjs      # schema.sql 幂等性与脏数据迁移双遍检查
 └── check-sync-start.mjs  # iOS 锁屏同步手势起播静态不变量检查
 test/
-├── engine.lockscreen.test.mjs # 62 项音频引擎与 iOS 锁屏回归测试
-├── permissions.test.mjs  # 33 项权限、12 节点音源池与跨源解析测试
-├── charts.test.mjs       # 15 项网易云/QQ/酷狗多平台榜单测试
+├── engine.lockscreen.test.mjs # 64 项音频引擎与 iOS 锁屏回归测试（需 jsdom）
+├── permissions.test.mjs  # 40 项权限、7 节点池、HA 选路、安全与 v171–v175 回归测试
+├── charts.test.mjs       # 17 项网易云/QQ/酷狗多平台榜单与跨源解析测试
 ├── lyric-cache.test.mjs  # 12 项服务端歌词缓存测试
 ├── eviction.test.mjs     # 9 项离线缓存淘汰与歌名归一化测试
-└── boot.test.mjs         # 5 项 DOM 缺失容错启动测试
+├── boot.test.mjs         # 9 项 DOM 缺失容错与组件渲染测试（需 jsdom）
+└── engine.real-audio.test.mjs # 4 项真实音频解码行为测试（需 jsdom）
 ```
 
 ### 播放模型
 
-列表分两类，因为「点一首歌」在两类列表里意味着不同的事。
-
 - **你自己的列表（收藏、本机音乐、载入的歌单）**：点一首就是「播这个列表」，走 `playFrom()`，整体成为播放上下文，按「下一首」顺着它走。
-- **浏览用的列表（搜索结果、榜单）**：点一首只是「听听这首」，走 `playFromBrowse()`：
-  - 队列为空 → 整个列表成为上下文，「下一首」顺着正在看的结果走；
-  - 队列非空 → 只把这一首插到当前播放位置之后，队列原样保留，「下一首」回到队列里继续。
-  - 若想让浏览结果整体替换或追加到队列，可使用面板顶部的 `播放全部 / 加入队列` 按钮。
-
-### 多平台榜单
-
-「榜单」面板支持一键切换三大平台官方排行榜：
-
-- **网易云音乐**：保留最常用的 4 个官方榜（`飙升榜`、`热歌榜`、`新歌榜`、`原创榜`），直连公开接口与客户端/边缘 30 分钟缓存，浏览榜单不消耗计费 API 额度。
-- **QQ 音乐**：内置 `QQ 热歌榜`、`QQ 飙升榜`、`QQ 新歌榜`、`QQ 流行指数`，优先直连 `u.y.qq.com` `ToplistInfoServer`，失败时自动回退至 `c.y.qq.com` 与镜像源。
-- **酷狗音乐**：内置 `酷狗 TOP500`、`酷狗 飙升榜`、`酷狗 热歌榜`，优先直连 `mobilecdn.kugou.com/api/v3/rank/song`，失败时自动回退至 `m.kugou.com/rank/info/`。
+- **浏览用的列表（搜索结果、榜单）**：点一首只是「听听这首」，走 `playFromBrowse()`：队列为空时整体成为上下文，队列非空时插播到当前曲目之后并保留原队列；点击顶部 `播放全部 / 加入队列` 可整批替换或追加。
 
 ### iOS 锁屏与防误切歌机制
 
-1. **同步手势起播窗口**：MediaSession 的 `play / pause / previoustrack / nexttrack` 携带的后台发声授权不会跨过事件循环，因此 `playIndex()` 在命中预热缓存时必须在第一个 `await` 前完成 `audio.src` 绑定与 `audio.play()`。
-2. **双向邻居 `blob:` 预热与动态让路**：按歌曲 ID 预热上一首、下一首及当前曲目为本地 `blob:` 对象 URL（最多驻留 3 个 `blob:`，超出自动 `revokeObjectURL`，单曲超 48MB 自动降级流式）；当正在播放的网络流缓冲余量低于 5 秒时，立即中断后台预热下载（`cancelWarm()`）以保障当前播放不断流。
-3. **锁屏暂停静音保活（`iosKeepAlive`）**：iOS 锁屏下一旦 `<audio>` 真正停止超过 5 秒，系统会收回音频会话导致再次点击播放无声。启用保活后，锁屏暂停时自动切换为与原曲等长的超低采样率静音 WAV 循环并钉住锁屏进度条（`playbackRate: 0.0000001`），使锁屏及 AirPods 暂停超过 5 秒后仍可随时恢复发声或切歌（最长保活 5 分钟，回到前台立即退出保活）。
-4. **五重锁屏防误切歌保护（`v158`）**：
-   - **`fromAutoAdvance` 防双重切歌锁**：修复 `playIndex()` 同步重置 `advancing = false` 导致 `timeupdate` 曲末预切歌后又被 WebKit 尾随 `ended` 事件二次触发 `next()` 的问题；且 `timeupdate` 预切歌仅在下一首已同步就绪（`nextWarmReady`）时触发。
-   - **峰值时长 `peakDuration` 锁定**：防止锁屏下 HTTP 流中途断开时 WebKit 先触发 `durationchange` 将 `audio.duration` 改小为已播放秒数，进而导致 `timeupdate` 误判曲末切歌或 `ended` 漏检截断流。
-   - **中途截断流原地续播**：当 `ended` 触发但当前位置距 `expectedTrackDuration`（综合 `peakDuration`、`track.duration`、`store.duration` 及末行歌词时间戳）仍差 8 秒以上时，自动重连当前音源并 Seek 到截断秒数继续播放，绝不提前跳到下一首。
-   - **中途 `error` 同步重连与禁跳保护**：播放已推进超过 2 秒后若触发 `<audio>` `error` 事件，优先在事件栈内同步重绑当前曲目并跳回断点；即使锁屏下网络彻底中断，也仅在断点处暂停提示，**严禁调用 `skipBroken()` 切到下一首**。
-   - **本地 `blob:` 免 TTL 误销毁**：修复 `warmGet()` 误按 HTTP URL 检查 8 分钟 `WARM_TTL` 导致已下载的本地 `blob:` 被提前回收的问题，且严禁对正在播放的 `blob:` 调用 `URL.revokeObjectURL`。
+1. **同步手势起播窗口**：`playIndex()` 在命中预热缓存时必须在第一个 `await` 前完成 `audio.src` 绑定与 `audio.play()`。
+2. **双向邻居 `blob:` 预热与动态让路**：最多驻留 3 个邻居 `blob:`，流缓冲余量低于 5 秒时立即中断后台预热保障主播放不断流。
+3. **锁屏暂停静音保活（`iosKeepAlive`）**：锁屏暂停时切换为等长超低采样率静音 WAV 循环并钉住锁屏进度（最长保活 5 分钟），恢复前景后无缝退出。
+4. **五重锁屏防误切歌保护**：`fromAutoAdvance` 防双重切歌锁、峰值时长 `peakDuration` 锁定、截断流断点续播、`error` 同步重连禁跳保护、`blob:` 免 TTL 误销毁。
 
 ## 数据库 (`schema.sql`)
 
