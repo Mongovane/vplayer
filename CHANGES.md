@@ -1,9 +1,9 @@
 # v183 · 搜索/VIP 原唱人声优先、YRC 逐字流金歌词同步、INVITE ONLY 门禁精简与首次入场非杰伦 4 曲精选
 
 1. **搜索与榜单 VIP 全面“原唱优先”、绝不播纯音乐/钢琴伴奏（`functions/api/[[path]].js`、`public/src/api.js`、`public/src/engine.js`、`public/src/main.js`）**：
-   - 新增 `isInstrumentalTrack()`、`COVER_EXPLICIT_RE`、`NON_ORIGINAL_EDITION_RE` 与 `splitArtistTokens()`/`artistsOverlap()`，跨源匹配 `scoreMatchedSongCandidate()` 对 `伴奏 / 纯音乐 / 钢琴版 / 吉他版 / karaoke / 纯音乐专辑` 一票硬拦截（即使同艺人同时长亦不误选），强惩罚翻唱（`原唱 / 翻唱 / cover`）与错位艺人。
+   - 新增 `isInstrumentalTrack()`、`COVER_EXPLICIT_RE`、`NON_ORIGINAL_EDITION_RE`（同步拦截 `治愈版 / 温柔版 / 纯享版 / 抖音版 / 气泡音` 等二创版本而保留合法 `国语版`）与 `splitArtistTokens()`/`artistsOverlap()`，跨源匹配 `scoreMatchedSongCandidate()` 对 `伴奏 / 纯音乐 / 钢琴版 / 吉他版 / karaoke / 纯音乐专辑` 一票硬拦截（即使同艺人同时长亦不误选），并修复 `prioritizeOriginalSearchItems()` / `supplementNeteaseOriginalSearch()` 同名盗传者（如 `告白气球 / 告白气球`）与多人二创反超原唱独唱录音室版本的问题。
    - `/api/search` 全平台接入 `prioritizeOriginalSearchItems()` 原唱重排与 `vip`/`duration` 字段；网易云搜索若因版权屏蔽仅剩翻唱、钢琴版，或搜索歌手名（如「周杰伦」）时其主导录音室原唱不足 3 首，自动通过 `supplementNeteaseOriginalSearch()` 并发拉取 QQ/酷狗 正版专辑原唱曲目并置顶展示。
-   - 接入实测可用的**第三层公共破解源兜底**（`fetchXunhuisiQqInfo` 巡回寺车机 HD 通道解析 QQ 独家 VIP，`fetchPublicWyVipUrl` 并发竞争 `nianxin-wy` 与 `kxwa-wy` 解析网易云 VIP），当主源与 `LX_POOL` 备用源均未命中原唱时自动拉起公共破解通道并校验歌名/原唱艺人一致性与完整字节数。
+   - 接入实测可用的**第三层公共破解与可下载源兜底**：当主源与 `LX_POOL` 备用源均未命中原唱时，按平台拉起 `fetchXunhuisiQqInfo`（巡回寺 QQ 车机通道）、`fetchPublicWyVipUrl`（`nianxin-wy` / `kxwa-wy`）与 `resolveCrossSourceUrl()`（并修正 Meting/直连命中时的真实 `backend` 与 `levelLabel` 汇报，不再误标 `gd-api`）；若仍全部未命中，再触发 **歌曲宝（`fetchGequbaoUrl` -> `gequbao.com`）** 搜索+详情 `play_id` 公共可下载通道作为最终兜底，同样经过严格歌名/原唱一致性与完整性校验。
    - `resolveCrossSourceUrl()` 每平台测试前 2 个原唱候选（非 VIP 官方原版优先），且 `fetchGdApiUrl()`、`askLxBackend()` 全协议分支、`fetchQqSongDirectInfo()`、`fetchKgSongDirectInfo()` 与 `assertFullPrimaryTrack()` 将 30 秒试听截断门槛提升至 `1.05MB`（精准拦截如 `721KB` 的试听流），同时在 `/api/stream` 代理修正 QQ CDN `application/x-www-form-urlencoded` MIME 为 `audio/mp4`。
 2. **全屏歌词逐字进度条节奏与高精度同步优化（`functions/api/[[path]].js`、`public/src/api.js`、`public/src/lyrics.js`）**：
    - `fetch163LyricDirect()` 请求 `&yv=1` 并通过 `yrcToEnhancedLrc()` 将毫秒级逐字 `yrc` 转为 `<mm:ss.mmm>` Enhanced LRC；`api.js` `parseLrc()` 抽取 `wordMarks` 并保留 `[offset:]` 与双语同时间戳合并。

@@ -2473,6 +2473,128 @@ await test("v183 original-vocal search/VIP priority & word-level YRC/weighted ly
     __test.clearLxHealth();
     globalThis.fetch = realFetch2;
   }
+
+  // D. Prioritize genuine solo studio originals over self-named pirates ("告白气球/告白气球") and "治愈版" collabs
+  const sortedBalloon = __test.prioritizeOriginalSearchItems([
+    { id: 2649867243, name: "告白气球", artist: "告白气球", album: "", vip: false },
+    { id: 418603077, name: "告白气球", artist: "周杰伦", album: "周杰伦的床边故事", vip: true },
+  ], "告白气球 周杰伦");
+  assert.equal(sortedBalloon[0].id, 418603077, "self-named pirate uploader must never beat real artist周杰伦");
+
+  const sortedDao = __test.prioritizeOriginalSearchItems([
+    { id: 3381542797, name: "稻香(治愈版)", artist: "周杰伦., 街道办GDC/欧阳耀莹.", album: "稻香", vip: false },
+    { id: 185665, name: "稻香", artist: "周杰伦", album: "魔杰座", vip: true },
+  ], "稻香 周杰伦");
+  assert.equal(sortedDao[0].id, 185665, "solo studio 稻香 must beat 治愈版 multi-artist remix");
+
+  const sortedMandarin = __test.prioritizeOriginalSearchItems([
+    { id: 55001, name: "志明与春娇 (Live)", artist: "五月天", album: "演唱会" },
+    { id: 55002, name: "志明与春娇 (国语版)", artist: "五月天", album: "爱情万岁" },
+  ], "志明与春娇 五月天");
+  assert.equal(sortedMandarin[0].id, 55002, "legitimate 国语版 must not be penalized like 治愈版/Live");
+
+  // E. Search supplement + Layer-3 gequbao fallback & honest Meting backend label
+  const st3 = freshState();
+  const realFetch3 = globalThis.fetch;
+  __test.clearLxHealth();
+  let seenCookie = "";
+  globalThis.fetch = async (input, init = {}) => {
+    const u = String(input?.url ?? input);
+    const hdrs = init?.headers || {};
+    if (u.includes("music.163.com/api/cloudsearch/pc") && u.includes(encodeURIComponent("告白气球"))) {
+      return new Response(JSON.stringify({
+        code: 200,
+        result: {
+          songs: [
+            { id: 2649867243, name: "告白气球", ar: [{ name: "告白气球" }], al: { name: "告白气球" }, dt: 215000, fee: 0 },
+            { id: 3361467146, name: "告白气球 周同学", ar: [{ name: "周杰伦." }, { name: "街道办GDC" }, { name: "欧阳耀莹." }], al: { name: "告白气球" }, dt: 215000, fee: 0 },
+            { id: 418603077, name: "告白气球", ar: [{ name: "周杰伦" }], al: { name: "周杰伦的床边故事", picUrl: "https://p1.music.126.net/jay.jpg" }, dt: 215000, fee: 1 },
+          ],
+        },
+      }), { status: 200 });
+    }
+    if (u.startsWith("https://www.gequbao.com/s/")) {
+      return new Response(
+        `<a href="/music/9901" title="晴天(翻唱) - 路人甲">x</a><a title="晴天 - 周杰伦" href="/music/4188">y</a>`,
+        { status: 200, headers: { "content-type": "text/html" } }
+      );
+    }
+    if (u === "https://www.gequbao.com/music/4188") {
+      return new Response(
+        `<script>window.__DATA__ = {"play_id":"U09NRUNPREU="};</script>`,
+        { status: 200, headers: { "content-type": "text/html", "set-cookie": "PHPSESSID=gqb_sess_4188; path=/" } }
+      );
+    }
+    if (u === "https://www.gequbao.com/member/common-play-url") {
+      seenCookie = hdrs.cookie || "";
+      assert.equal(hdrs["x-requested-with"], "XMLHttpRequest");
+      assert.match(String(init?.body || ""), /id=U09NRUNPREU%3D&purpose=play/);
+      return new Response(JSON.stringify({ code: 1, data: { url: "https://cdn.gequbao.example/qingtian-4mb.mp3" } }), { status: 200 });
+    }
+    if (u === "https://cdn.gequbao.example/qingtian-4mb.mp3") {
+      return new Response(new Uint8Array(16), { status: 206, headers: { "content-type": "audio/mpeg", "content-range": "bytes 0-15/4317292" } });
+    }
+    if (u.includes("api.qijieya.cn/meting") && u.includes("type=url") && u.includes("185811")) {
+      return new Response(null, { status: 302, headers: { location: "https://m701.music.126.net/cross-wy-4mb.mp3" } });
+    }
+    if (u === "https://m701.music.126.net/cross-wy-4mb.mp3") {
+      return new Response(new Uint8Array(16), { status: 206, headers: { "content-type": "audio/mpeg", "content-range": "bytes 0-15/4200000" } });
+    }
+    if (u.includes("music.163.com/api/cloudsearch/pc") && u.includes(encodeURIComponent("珊瑚海"))) {
+      return new Response(JSON.stringify({
+        code: 200,
+        result: {
+          songs: [
+            { id: 185811, name: "珊瑚海", ar: [{ name: "周杰伦" }, { name: "梁心颐" }], al: { name: "十一月的萧邦", picUrl: "https://p1.music.126.net/185811.jpg" }, dt: 256000, fee: 1 },
+          ],
+        },
+      }), { status: 200 });
+    }
+    return new Response("not found", { status: 404 });
+  };
+  try {
+    const balloonRes = await call(st3, `search?q=${encodeURIComponent("告白气球 周杰伦")}&source=163`, { token: "member-token" });
+    assert.equal(balloonRes.status, 200, JSON.stringify(balloonRes.json));
+    assert.equal(balloonRes.json.items[0].artist, "周杰伦");
+    assert.equal(balloonRes.json.items[0].id, 418603077);
+
+    const gqbSong = await call(
+      st3,
+      `song?id=186016&via=lx&vip=1&name=${encodeURIComponent("晴天")}&artist=${encodeURIComponent("周杰伦")}&duration=269`,
+      { token: "member-token" }
+    );
+    assert.equal(gqbSong.status, 200, JSON.stringify(gqbSong.json));
+    assert.equal(gqbSong.json.song.backend, "gequbao");
+    assert.equal(gqbSong.json.song.levelLabel, "MP3 · 歌曲宝公共源");
+    assert.equal(gqbSong.json.song.matchedId, "gqb:4188");
+    assert.match(seenCookie, /PHPSESSID=gqb_sess_4188/);
+
+    const crossRes = await __test.resolveCrossSourceUrl("珊瑚海 周杰伦", "320k", new AbortController().signal, 256, {
+      name: "珊瑚海",
+      artist: "周杰伦 / 梁心颐",
+      excludeId: "999999",
+    });
+    assert.equal(crossRes.backend, "meting-qijieya", "cross-source Meting hit must report actual meting node name, not gd-api");
+
+    const blockedDotClone = __test.pickScoredSongCandidate(
+      [
+        { id: 3361467146, name: "告白气球 周同学", artist: "周杰伦., 街道办GDC/欧阳耀莹.", duration: 215, vip: false },
+      ],
+      { name: "告白气球", artist: "周杰伦", duration: 215 },
+      (it) => it
+    );
+    assert.equal(blockedDotClone, null, "cross-source scorer must reject CJK dot-spam title-mutated clones");
+
+    const gemIntact = __test.pickScoredSongCandidate(
+      [{ id: 900001, name: "泡沫", artist: "G.E.M. 邓紫棋", duration: 258, vip: false }],
+      { name: "泡沫", artist: "G.E.M. 邓紫棋", duration: 258 },
+      (it) => it
+    );
+    assert.equal(gemIntact?.item?.id, 900001, "ASCII acronym dots like G.E.M. must not trigger CJK dot penalty");
+  } finally {
+    __test.clearLxHealth();
+    globalThis.fetch = realFetch3;
+  }
 });
 
 /* --------------------------------- report --------------------------------- */
