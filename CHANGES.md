@@ -2,8 +2,9 @@
 
 1. **搜索与榜单 VIP 全面“原唱优先”、绝不播纯音乐/钢琴伴奏（`functions/api/[[path]].js`、`public/src/api.js`、`public/src/engine.js`、`public/src/main.js`）**：
    - 新增 `isInstrumentalTrack()`、`COVER_EXPLICIT_RE`、`NON_ORIGINAL_EDITION_RE` 与 `splitArtistTokens()`/`artistsOverlap()`，跨源匹配 `scoreMatchedSongCandidate()` 对 `伴奏 / 纯音乐 / 钢琴版 / 吉他版 / karaoke / 纯音乐专辑` 一票硬拦截（即使同艺人同时长亦不误选），强惩罚翻唱（`原唱 / 翻唱 / cover`）与错位艺人。
-   - `/api/search` 全平台接入 `prioritizeOriginalSearchItems()` 原唱重排与 `vip`/`duration` 字段；网易云搜索若因版权屏蔽仅剩翻唱或钢琴版而无原唱录音室人声，自动通过 `supplementNeteaseOriginalSearch()` 并发拉取 QQ/酷狗 原唱曲目并置顶展示。
-   - `resolveCrossSourceUrl()` 每平台测试前 2 个原唱候选（非 VIP 官方原版优先），且 `fetchGdApiUrl()`、`askLxBackend()` 全协议分支（`gd / ncm / tunehub / meting / path`）、`fetchQqSongDirectInfo()`、`fetchKgSongDirectInfo()` 与 `assertFullPrimaryTrack()` 统一校验音频真实字节大小与时长（拒绝 `75s+` 曲目返回 `<720KB` VIP 试听片段及纯音乐元数据）。
+   - `/api/search` 全平台接入 `prioritizeOriginalSearchItems()` 原唱重排与 `vip`/`duration` 字段；网易云搜索若因版权屏蔽仅剩翻唱、钢琴版，或搜索歌手名（如「周杰伦」）时其主导录音室原唱不足 3 首，自动通过 `supplementNeteaseOriginalSearch()` 并发拉取 QQ/酷狗 正版专辑原唱曲目并置顶展示。
+   - 接入实测可用的**第三层公共破解源兜底**（`fetchXunhuisiQqInfo` 巡回寺车机 HD 通道解析 QQ 独家 VIP，`fetchPublicWyVipUrl` 并发竞争 `nianxin-wy` 与 `kxwa-wy` 解析网易云 VIP），当主源与 `LX_POOL` 备用源均未命中原唱时自动拉起公共破解通道并校验歌名/原唱艺人一致性与完整字节数。
+   - `resolveCrossSourceUrl()` 每平台测试前 2 个原唱候选（非 VIP 官方原版优先），且 `fetchGdApiUrl()`、`askLxBackend()` 全协议分支、`fetchQqSongDirectInfo()`、`fetchKgSongDirectInfo()` 与 `assertFullPrimaryTrack()` 将 30 秒试听截断门槛提升至 `1.05MB`（精准拦截如 `721KB` 的试听流），同时在 `/api/stream` 代理修正 QQ CDN `application/x-www-form-urlencoded` MIME 为 `audio/mp4`。
 2. **全屏歌词逐字进度条节奏与高精度同步优化（`functions/api/[[path]].js`、`public/src/api.js`、`public/src/lyrics.js`）**：
    - `fetch163LyricDirect()` 请求 `&yv=1` 并通过 `yrcToEnhancedLrc()` 将毫秒级逐字 `yrc` 转为 `<mm:ss.mmm>` Enhanced LRC；`api.js` `parseLrc()` 抽取 `wordMarks` 并保留 `[offset:]` 与双语同时间戳合并。
    - `lyrics.js` 升级 60fps（`16ms`）平滑渲染：有逐字 `wordMarks` 时按每个词/字的精确起止时间戳驱动 `--c` 与 `--g`；普通行级歌词分离 `vocalEnd`（基于字音权重估计合理人声结束时间，长气口停顿不再拉慢整句填色）与 `end`（行保持高亮至下句切换），并按音节权重 `computeCharRanges()` 跳过空格/标点空耗，彻底解决歌词或快或慢对不准的问题。

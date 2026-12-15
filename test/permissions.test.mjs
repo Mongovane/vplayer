@@ -2382,6 +2382,97 @@ await test("v183 original-vocal search/VIP priority & word-level YRC/weighted ly
   assert.equal(parsedEnhanced[1].words, "Hello world");
   assert.equal(parsedEnhanced[1].wordMarks[0].start, 20);
   assert.equal(parsedEnhanced[1].wordMarks[1].start, 20.4);
+
+  // 4. Layer-3 public VIP crackers (xunhuisi-qq, nianxin-wy) + 721KB trial rejection + artist catalog blackout ("周杰伦")
+  const realFetch2 = globalThis.fetch;
+  const st2 = freshState();
+  globalThis.fetch = async (input) => {
+    const u = String(input?.url ?? input);
+    // Simulate NetEase blackout for artist query "周杰伦" (only Live/duets, zero solo studio hits)
+    if (u.includes("music.163.com/api/cloudsearch/pc")) {
+      return new Response(JSON.stringify({
+        result: {
+          songs: [
+            { id: 509781655, name: "想你就写信 (Live)", ar: [{ name: "周杰伦" }], al: { name: "Live" }, dt: 240000, fee: 1 },
+            { id: 5257138, name: "屋顶", ar: [{ name: "周杰伦" }, { name: "温岚" }], al: { name: "屋顶" }, dt: 319000, fee: 8 },
+            { id: 210049, name: "布拉格广场", ar: [{ name: "蔡依林" }, { name: "周杰伦" }], al: { name: "看我72变" }, dt: 294000, fee: 1 },
+            { id: 490595315, name: "因为爱情 (Live)", ar: [{ name: "周杰伦" }, { name: "那英" }], al: { name: "中国新歌声" }, dt: 260000, fee: 1 },
+          ],
+        },
+      }), { status: 200 });
+    }
+    if (u.includes("u.y.qq.com/cgi-bin/musicu.fcg")) {
+      return new Response(JSON.stringify({
+        req_0: {
+          data: {
+            body: {
+              song: {
+                list: [
+                  { mid: "0039MnYb0qxYhV", name: "晴天", singer: [{ name: "周杰伦" }], album: { name: "叶惠美", mid: "000MkMni19ClKG" }, interval: 269, pay: { pay_play: 1 } },
+                  { mid: "004Z8Ihr0JIu5s", name: "七里香", singer: [{ name: "周杰伦" }], album: { name: "七里香", mid: "002Neh8l0NzvoD" }, interval: 299, pay: { pay_play: 1 } },
+                ],
+              },
+            },
+          },
+        },
+      }), { status: 200 });
+    }
+    if (u.includes("api.injahow.cn/meting") && u.includes("386936")) {
+      return new Response(null, { status: 302, headers: { location: "https://m802.music.126.net/trial-721kb.mp3" } });
+    }
+    if (u.includes("m802.music.126.net/trial-721kb.mp3")) {
+      return new Response(new Uint8Array(16), { status: 206, headers: { "content-type": "audio/mpeg", "content-range": "bytes 0-15/721023" } });
+    }
+    if (u.includes("mcp.nianxinxz.com/share/ceshi/wy.php")) {
+      return new Response(JSON.stringify({ code: 200, url: "https://m701.music.126.net/full-zhiming-11mb.flac" }), { status: 200 });
+    }
+    if (u.includes("m701.music.126.net/full-zhiming-11mb.flac")) {
+      return new Response(new Uint8Array(16), { status: 206, headers: { "content-type": "audio/flac", "content-range": "bytes 0-15/11277627" } });
+    }
+    if (u.includes("api.xunhuisi.store/API/QQMusic/Song.php")) {
+      return new Response(JSON.stringify({
+        code: 200,
+        title: "晴天",
+        singer: "周杰伦",
+        cover: "https://y.gtimg.cn/music/photo_new/T002R300x300M000000MkMni19ClKG.jpg",
+        music_url: "https://isure6.stream.qqmusic.qq.com/C600003Qui1q2u1Zho.m4a?guid=10022&vkey=TESTKEY",
+      }), { status: 200 });
+    }
+    if (u.includes("isure6.stream.qqmusic.qq.com")) {
+      return new Response(new Uint8Array(16), { status: 206, headers: { "content-type": "application/x-www-form-urlencoded", "content-range": "bytes 0-15/6519764" } });
+    }
+    return new Response("not found", { status: 404 });
+  };
+  try {
+    // A. Artist search "周杰伦" on 163 supplements solo QQ studio hits ahead of Live/featured tracks
+    const jaySearch = await call(st2, `search?q=${encodeURIComponent("周杰伦")}&source=163`, { token: "member-token" });
+    assert.equal(jaySearch.status, 200, JSON.stringify(jaySearch.json));
+    assert.equal(jaySearch.json.items[0].name, "晴天", "single-artist search must promote QQ solo studio catalog above NetEase Live/featured");
+    assert.equal(jaySearch.json.items[0].id, "qq:0039MnYb0qxYhV");
+
+    // B. 721KB VIP trial from injahow on 386936 (志明与春娇) is rejected and unlocked via nianxin-wy public cracker
+    const zmPlay = await call(
+      st2,
+      `song?id=386936&via=lx&vip=1&name=${encodeURIComponent("志明与春娇")}&artist=${encodeURIComponent("五月天")}&duration=259`,
+      { token: "member-token" }
+    );
+    assert.equal(zmPlay.status, 200, JSON.stringify(zmPlay.json));
+    assert.equal(zmPlay.json.song.backend, "nianxin-wy");
+    assert.ok(!zmPlay.json.song.url.includes("721kb"), "721KB 30s VIP preview must be rejected (<1.05MB)");
+
+    // C. QQ VIP track 0039MnYb0qxYhV (晴天) falls through empty backup nodes to xunhuisi-qq public cracker
+    const qtPlay = await call(
+      st2,
+      `song?id=qq:0039MnYb0qxYhV&via=lx&vip=1&name=${encodeURIComponent("晴天")}&artist=${encodeURIComponent("周杰伦")}&duration=269`,
+      { token: "member-token" }
+    );
+    assert.equal(qtPlay.status, 200, JSON.stringify(qtPlay.json));
+    assert.equal(qtPlay.json.song.backend, "xunhuisi-qq");
+    assert.match(qtPlay.json.song.url, /C600003Qui1q2u1Zho\.m4a/);
+  } finally {
+    __test.clearLxHealth();
+    globalThis.fetch = realFetch2;
+  }
 });
 
 /* --------------------------------- report --------------------------------- */
