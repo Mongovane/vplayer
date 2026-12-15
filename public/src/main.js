@@ -2542,13 +2542,38 @@ function adoptCloudLibrary(lib) {
       created_at: t.created_at,
     };
   });
+  const cloudById = new Map(cloudTracks.map((t) => [normId(t.id), t]));
+  const fillMissingCover = (list) => {
+    let dirty = false;
+    const out = (list || []).map((item) => {
+      if (item?.cover) return item;
+      const hit = cloudById.get(normId(item?.id));
+      if (hit?.cover) {
+        dirty = true;
+        return { ...item, cover: hit.cover };
+      }
+      return item;
+    });
+    return dirty ? out : null;
+  };
   const nextLibraryIds = new Set(lib.tracks.map((t) => String(t.id)));
   const cur = store.get();
-  if (!cur.libraryAvailable || !sameStringSet(cur.libraryIds, nextLibraryIds)) {
+  const nextTracks = fillMissingCover(cur.tracks);
+  const nextFavs = fillMissingCover(cur.favorites);
+  const nextCurTrack =
+    cur.track && !cur.track.cover && cloudById.get(normId(cur.track.id))?.cover
+      ? { ...cur.track, cover: cloudById.get(normId(cur.track.id)).cover }
+      : null;
+  if (!cur.libraryAvailable || !sameStringSet(cur.libraryIds, nextLibraryIds) || nextTracks || nextFavs || nextCurTrack) {
     store.set({
       libraryAvailable: true,
       libraryIds: nextLibraryIds,
+      ...(nextTracks ? { tracks: nextTracks } : {}),
+      ...(nextFavs ? { favorites: nextFavs } : {}),
+      ...(nextCurTrack ? { track: nextCurTrack } : {}),
     });
+    if (nextTracks) queueList.render(true);
+    if (nextFavs) favList.render(true);
   }
   el.cloudCount.textContent = cloudTracks.length ? String(cloudTracks.length) : '';
   paintLibraryNews(lib.tracks);
@@ -8036,7 +8061,7 @@ async function boot() {
   // draws the real active track + cover rather than "Nothing on the air".
   setMainStageMode(mainStageMode);
 
-  const APP_BUILD_VER = 'V178';
+  const APP_BUILD_VER = 'V179';
   const verBadgeEarly = document.querySelector('#settingsScrim .vr');
   if (verBadgeEarly) {
     verBadgeEarly.textContent = `VANE · ${APP_BUILD_VER}`;
@@ -8264,7 +8289,7 @@ async function boot() {
       if (ctrlUrl.includes(`v=${APP_BUILD_VER.toLowerCase()}`)) return;
       markUpdateReady();
     });
-    navigator.serviceWorker.register('/sw.js?v=v178', { updateViaCache: 'none' }).then((reg) => {
+    navigator.serviceWorker.register('/sw.js?v=v179', { updateViaCache: 'none' }).then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
   }

@@ -2143,16 +2143,19 @@ await test("v178 regressions: custom-domain R2 relative URLs, strict cross-sourc
     readFile("public/src/list.js", "utf8"),
     readFile("public/styles/vane.css", "utf8"),
   ]);
-  assert.match(indexHtml, /data-app-version="v178"/);
+  assert.match(indexHtml, /data-app-version="v179"/);
   assert.match(bootJs, /hasGateUrlHint/);
-  assert.match(swJs, /vplayer-runtime-v178/);
+  assert.match(swJs, /vplayer-runtime-v179/);
+  assert.match(swJs, /vplayer-covers-v4/);
   assert.match(engineJs, /const WANT_ANALYSER = false/);
   assert.match(engineJs, /isShortTrialClip/);
   assert.match(mainJs, /needsPreGateWait/);
   assert.match(mainJs, /advancedSettingsFold/);
   assert.match(mainJs, /e\.isComposing/);
-  assert.match(listJs, /row__art is-empty/);
+  assert.match(listJs, /loading = 'eager'/);
+  assert.match(listJs, /cell\.art\.classList\.remove\('is-empty'\)/);
   assert.match(css, /opacity 0\.18s ease/);
+  assert.match(css, /\.row__thumb\.th\.has-art \.row__art:not\(\.is-empty\)/);
 });
 
 /* --------------------------------- report --------------------------------- */

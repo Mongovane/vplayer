@@ -126,7 +126,7 @@ export class TrackList {
     const art = document.createElement('img');
     art.className = 'row__art is-empty';
     art.alt = '';
-    art.loading = 'lazy';
+    art.loading = 'eager';
     art.decoding = 'async';
     art.draggable = false;
 
@@ -335,11 +335,10 @@ export class TrackList {
       if (cell.art.dataset.src !== art) {
         cell.art.dataset.src = art;
         if (art) {
-          cell.art.classList.add('is-empty');
+          cell.art.classList.remove('is-empty');
           cell.thumb.classList.remove('has-art');
           cell.art.src = art;
           if (cell.art.complete && cell.art.naturalWidth > 0) {
-            cell.art.classList.remove('is-empty');
             cell.thumb.classList.add('has-art');
           }
         } else {
@@ -347,7 +346,7 @@ export class TrackList {
           cell.art.classList.add('is-empty');
           cell.thumb.classList.remove('has-art');
         }
-      } else if (art && cell.art.complete && cell.art.naturalWidth > 0 && cell.art.classList.contains('is-empty')) {
+      } else if (art && cell.art.complete && cell.art.naturalWidth > 0) {
         cell.art.classList.remove('is-empty');
         cell.thumb.classList.add('has-art');
       }

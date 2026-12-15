@@ -4396,6 +4396,11 @@ body.on-card .station {
   border-radius: 12px;
   object-fit: cover;
   background: none;
+  opacity: 0;
+  transition: opacity 0.16s ease;
+}
+.row__thumb.th.has-art .row__art:not(.is-empty) {
+  opacity: 1;
 }
 .row__thumb.th .row__art.is-empty {
   display: none;

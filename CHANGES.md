@@ -1,3 +1,14 @@
+# v179 · 修复列表（榜单/队列/云端）封面未加载与云端封面回填
+
+1. **根治 `v178` 列表封面（榜单、队列、云端、搜索、收藏）不加载问题（`public/src/list.js`、`public/styles/vane.css`、`public/sw.js`）**：
+   - **根因**：`v178` 在 `list.js` 中为待加载图片的 `<img>` 提前添加了 `is-empty` 类，而 `vane.css` 存在 `.row__thumb.th .row__art.is-empty { display: none; }` 且图片默认 `loading="lazy"`；浏览器对处于 `display: none` 的懒加载 `<img>` 直接跳过发起 `/api/image` 请求与触发 `load` 事件，导致切歌主页（走 JS `new Image()`）封面正常，但所有列表内缩略图全部停留为空白占位。
+   - **修复**：仅在确实无封面 URL（`!art`）或 `error` 时保留 `.is-empty`（`display: none`）；有封面地址时立即移除 `is-empty` 并改为 `loading="eager"`（配合虚拟列表仅渲染可见行），通过 `.row__thumb.th .row__art { opacity: 0 }` 与 `.row__thumb.th.has-art .row__art:not(.is-empty) { opacity: 1 }` 实现加载前先展示底层徽章、解码完毕平滑显影，彻底避免灰框与阻断加载。
+   - **封面缓存加固**：`sw.js` 升级至 `vplayer-runtime-v179` / `vplayer-covers-v4` 并强制校验 `ct.startsWith('image/') && !ct.includes('svg')` 才允许写入本地封面缓存，同时清扫历史 `v1..v3` 封面缓存。
+2. **云端曲库同步自动回填队列/收藏缺失封面（`public/src/main.js`）**：
+   - `adoptCloudLibrary()` 现会同步将云端曲库已存储的封面图回填给当前队列（`tracks`）、收藏（`favorites`）及当前曲目（`track`）中缺失 `cover` 的同名同 ID 条目并即时重绘列表。
+
+---
+
 # v178 · 线上实测问题全量修复：自定义域 R2 鉴权、跨源歌名错配、试听片段防跳歌与零 CORS/零闪屏打磨
 
 1. **修复自定义域名 R2 音频 `401` 与浏览器 `CORS` 控制台报错（`functions/api/_library.js`、`functions/api/[[path]].js`、`public/src/api.js`、`public/src/engine.js`）**：

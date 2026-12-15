@@ -1,6 +1,6 @@
-// build: lanyard-mingpai-v178
+// build: lanyard-mingpai-v179
 /**
- * sw.js — Fast zero-flash PWA reopen + atomic versioned deploys (v178).
+ * sw.js — Fast zero-flash PWA reopen + atomic versioned deploys (v179).
  *
  * Strategy:
  *   - Navigations (`/`, `/?source=pwa`, invite links): Stale-While-Revalidate against
@@ -17,10 +17,10 @@
  *   - Other /api/* routes: Never cached (audio uses Range requests).
  */
 
-const CACHE = 'vplayer-runtime-v178';
-const COVER_CACHE = 'vplayer-covers-v3';
+const CACHE = 'vplayer-runtime-v179';
+const COVER_CACHE = 'vplayer-covers-v4';
 const MAX_COVER_ENTRIES = 240;
-const BUILD_TAG = 'v178';
+const BUILD_TAG = 'v179';
 const SHELL = [
   '/',
   '/styles/vane.css',
@@ -98,7 +98,8 @@ self.addEventListener('activate', (event) => {
             (n) =>
               (n.startsWith('vplayer-runtime-') && n !== CACHE) ||
               n === 'vplayer-covers-v1' ||
-              n === 'vplayer-covers-v2'
+              n === 'vplayer-covers-v2' ||
+              n === 'vplayer-covers-v3'
           )
           .map((n) => caches.delete(n))
       );
@@ -304,7 +305,7 @@ self.addEventListener('fetch', (event) => {
         try {
           const res = await fetch(request);
           const ct = (res.headers.get('content-type') || '').toLowerCase();
-          if (cache && res.ok && !ct.includes('svg') && !ct.includes('html')) {
+          if (cache && res.ok && ct.startsWith('image/') && !ct.includes('svg')) {
             try {
               await cache.put(cacheKey, res.clone());
               await pruneCoverCache(cache);
