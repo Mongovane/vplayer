@@ -1,3 +1,19 @@
+# v183 · 搜索/VIP 原唱人声优先、YRC 逐字流金歌词同步、INVITE ONLY 门禁精简与首次入场非杰伦 4 曲精选
+
+1. **搜索与榜单 VIP 全面“原唱优先”、绝不播纯音乐/钢琴伴奏（`functions/api/[[path]].js`、`public/src/api.js`、`public/src/engine.js`、`public/src/main.js`）**：
+   - 新增 `isInstrumentalTrack()`、`COVER_EXPLICIT_RE`、`NON_ORIGINAL_EDITION_RE` 与 `splitArtistTokens()`/`artistsOverlap()`，跨源匹配 `scoreMatchedSongCandidate()` 对 `伴奏 / 纯音乐 / 钢琴版 / 吉他版 / karaoke / 纯音乐专辑` 一票硬拦截（即使同艺人同时长亦不误选），强惩罚翻唱（`原唱 / 翻唱 / cover`）与错位艺人。
+   - `/api/search` 全平台接入 `prioritizeOriginalSearchItems()` 原唱重排与 `vip`/`duration` 字段；网易云搜索若因版权屏蔽仅剩翻唱或钢琴版而无原唱录音室人声，自动通过 `supplementNeteaseOriginalSearch()` 并发拉取 QQ/酷狗 原唱曲目并置顶展示。
+   - `resolveCrossSourceUrl()` 每平台测试前 2 个原唱候选（非 VIP 官方原版优先），且 `fetchGdApiUrl()`、`askLxBackend()` 全协议分支（`gd / ncm / tunehub / meting / path`）、`fetchQqSongDirectInfo()`、`fetchKgSongDirectInfo()` 与 `assertFullPrimaryTrack()` 统一校验音频真实字节大小与时长（拒绝 `75s+` 曲目返回 `<720KB` VIP 试听片段及纯音乐元数据）。
+2. **全屏歌词逐字进度条节奏与高精度同步优化（`functions/api/[[path]].js`、`public/src/api.js`、`public/src/lyrics.js`）**：
+   - `fetch163LyricDirect()` 请求 `&yv=1` 并通过 `yrcToEnhancedLrc()` 将毫秒级逐字 `yrc` 转为 `<mm:ss.mmm>` Enhanced LRC；`api.js` `parseLrc()` 抽取 `wordMarks` 并保留 `[offset:]` 与双语同时间戳合并。
+   - `lyrics.js` 升级 60fps（`16ms`）平滑渲染：有逐字 `wordMarks` 时按每个词/字的精确起止时间戳驱动 `--c` 与 `--g`；普通行级歌词分离 `vocalEnd`（基于字音权重估计合理人声结束时间，长气口停顿不再拉慢整句填色）与 `end`（行保持高亮至下句切换），并按音节权重 `computeCharRanges()` 跳过空格/标点空耗，彻底解决歌词或快或慢对不准的问题。
+3. **门禁徽标与首次邀请入场曲单焕新（`public/index.html`、`public/src/main.js`）**：
+   - 进站门禁 `.gate__badge` 文案由 `私有声场 · INVITE ONLY` 精简为 `INVITE ONLY`。
+   - 将首次通过邀请码进入站点的周杰伦默认精选与 `FALLBACK_CHART_TRACKS` 替换为 4 位不同歌手且已实测可稳定直出音频/封面/歌词的精选单曲：`消愁（毛不易）`、`富士山下（陈奕迅）`、`泡沫（G.E.M.邓紫棋）`、`年少有为（李荣浩）`。
+4. **版本升级至 `v183`（`public/sw.js`、`public/index.html`、`public/src/boot-ios.js`、`public/src/main.js`）**。
+
+---
+
 # v182 · 全屏歌词去白边、PWA 甩牌帧率深度优化、设置折叠面板打磨与非塑料进站页重设计
 
 1. **彻底消除全屏歌词白边 / 发光光晕（`public/styles/vane.css`）**：

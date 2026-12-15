@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN" data-pass-skin="true" data-stage-mode="lanyard" data-app-version="v182">
+<html lang="zh-CN" data-pass-skin="true" data-stage-mode="lanyard" data-app-version="v183">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
@@ -18,8 +18,8 @@
 <link rel="icon" href="/img/vane.svg" type="image/svg+xml">
 <link rel="icon" href="/img/vane-192.png" sizes="192x192" type="image/png">
 <link rel="apple-touch-icon" href="/img/vane-180.png">
-<script src="/src/boot-ios.js?v=v182"></script>
-<link rel="stylesheet" href="/styles/vane.css?v=v182">
+<script src="/src/boot-ios.js?v=v183"></script>
+<link rel="stylesheet" href="/styles/vane.css?v=v183">
 <link rel="preconnect" href="https://p1.music.126.net" crossorigin>
 </head>
 <body>
@@ -44,7 +44,7 @@
           </span>
           <span class="gate__wordmark">VANE</span>
         </div>
-        <span class="gate__badge">私有声场 · INVITE ONLY</span>
+        <span class="gate__badge">INVITE ONLY</span>
       </div>
 
       <div class="gate__hero">
@@ -701,7 +701,7 @@
   <div class="sheet sheet--fullscreen">
     <div class="sheet__head oh">
       <h2 id="settingsTitle">设置</h2>
-      <span class="gauge vr" style="margin-left:auto">VANE · V182</span>
+      <span class="gauge vr" style="margin-left:auto">VANE · V183</span>
       <button class="iconbtn ib" id="settingsClose" aria-label="Close settings">
         <svg viewBox="0 0 24 24"><use href="#i-close"/></svg>
       </button>
@@ -1010,7 +1010,7 @@
                   <button type="button" class="cp" id="copyKugouScript" title="复制电脑 Chrome 控制台酷狗歌单提取脚本">复制酷狗脚本</button>
                 </div>
                 <textarea id="kugouScript" hidden readonly>(async()=>{const d=document.querySelector('iframe')?.contentDocument||document;const s=d.querySelector('[class*=container__]')||d.scrollingElement;let n=0,t=0;for(let i=0;i<200;i++){s.scrollTop=s.scrollHeight;await new Promise(r=>setTimeout(r,300));const c=d.querySelectorAll('[class*=songItem__]').length;if(c===n){t++;if(t>=8)break}else t=0;n=c}const songs=[...d.querySelectorAll('[class*=songItem__]')].map(e=>{const a=e.querySelector('[class*=songName]')?.textContent.trim()||'';const b=e.querySelector('[class*=singer]')?.textContent.trim()||'';return a+(b?' - '+b:'')}).filter(Boolean);const ta=document.createElement('textarea');ta.value=songs.join(String.fromCharCode(10));ta.style.cssText='position:fixed;top:0;left:0;width:100%;height:50%;z-index:99999;font-size:14px';document.body.append(ta);ta.select();alert(songs.length+' 首歌在文本框里，全选复制后粘贴到 VPlayer')})()</textarea>
-                <textarea class="set-textarea" id="batchInput" rows="3" placeholder="晴天 - 周杰伦&#10;七里香 - 周杰伦&#10;Waiting For Love - Avicii"></textarea>
+                <textarea class="set-textarea" id="batchInput" rows="3" placeholder="消愁 - 毛不易&#10;富士山下 - 陈奕迅&#10;Waiting For Love - Avicii"></textarea>
                 <div class="set-batch-bar">
                   <button class="cp go" id="batchImportBtn">开始导入</button>
                   <label class="cp" for="batchFileInput">上传 txt</label>
@@ -1275,6 +1275,6 @@
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="hint" id="iosInstallHint"><span id="iosInstallHintText">点底部「分享」→「添加到主屏幕」，仅限本人设备免重登。</span><button type="button" id="iosInstallHintClose">知道了</button></div>
 
-<script type="module" src="/src/main.js?v=v182"></script>
+<script type="module" src="/src/main.js?v=v183"></script>
 </body>
 </html>

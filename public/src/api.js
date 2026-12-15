@@ -315,6 +315,7 @@ export function song(id, level, signal, resolver, rotate, meta) {
       name: meta?.name || undefined,
       artist: meta?.artist || undefined,
       duration: meta?.duration ? String(Math.round(Number(meta.duration))) : undefined,
+      vip: meta?.vip ? '1' : undefined,
     },
     { signal, tries: 1, timeout: 22000 }
   ).then((b) => {
@@ -570,6 +571,52 @@ function tagToSeconds(m) {
   return Number(m[1]) * 60 + Number(m[2]) + frac;
 }
 
+function extractWordMarks(rawRest, lineTime, offsetSec, trailingEnd = 0) {
+  const tagRe = /<(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?>/g;
+  const matches = [...String(rawRest || '').matchAll(tagRe)];
+  if (!matches.length) return null;
+
+  const cleanSeg = (s) =>
+    String(s || '')
+      .replace(LRC_LINE, ' ')
+      .replace(/\|+\s*$/, '')
+      .replace(/\s+/g, ' ');
+
+  const spans = [];
+  const leadChunk = cleanSeg(rawRest.slice(0, matches[0].index));
+  if (leadChunk.trim()) {
+    const nextT = Math.max(lineTime, tagToSeconds(matches[0]) - offsetSec);
+    spans.push({ start: lineTime, end: nextT > lineTime ? nextT : lineTime + 0.2, text: leadChunk });
+  }
+
+  for (let i = 0; i < matches.length; i++) {
+    const m = matches[i];
+    const t = Math.max(0, tagToSeconds(m) - offsetSec);
+    const textStart = m.index + m[0].length;
+    const textEnd = i + 1 < matches.length ? matches[i + 1].index : rawRest.length;
+    const seg = cleanSeg(rawRest.slice(textStart, textEnd));
+    if (!seg) {
+      if (spans.length && t > spans[spans.length - 1].start) {
+        spans[spans.length - 1].end = t;
+      }
+      continue;
+    }
+    const nextStart =
+      i + 1 < matches.length
+        ? Math.max(t, tagToSeconds(matches[i + 1]) - offsetSec)
+        : trailingEnd > t
+          ? trailingEnd
+          : 0;
+    spans.push({ start: t, end: nextStart, text: seg });
+  }
+  if (spans.length) {
+    spans[0].text = spans[0].text.replace(/^\s+/, '');
+    spans[spans.length - 1].text = spans[spans.length - 1].text.replace(/\s+$/, '');
+  }
+  const nonEmpty = spans.filter((sp) => sp.text.length > 0);
+  return nonEmpty.length >= 2 ? nonEmpty : null;
+}
+
 function parseLrc(text) {
   const rawText = String(text || '');
   // Honor standard LRC [offset:+/-ms] header tag: positive offset shifts lyrics earlier.
@@ -596,6 +643,9 @@ function parseLrc(text) {
       }
     }
 
+    const baseLineTime = Math.max(0, tagToSeconds(leadTags[0]) - offsetSec);
+    const wordMarks = leadTags.length === 1 ? extractWordMarks(rest, baseLineTime, offsetSec, trailingEnd) : null;
+
     const words = rest
       .replace(LRC_LINE, ' ')
       .replace(INLINE_WORD_TIME, '')
@@ -609,6 +659,7 @@ function parseLrc(text) {
         time,
         words,
         ...(trailingEnd > time + 0.3 ? { endTime: trailingEnd } : {}),
+        ...(wordMarks ? { wordMarks } : {}),
       });
     }
   }

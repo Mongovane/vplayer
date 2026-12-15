@@ -1173,6 +1173,7 @@ async function resolveTrack(track, s, signal, { touch = true, fresh = false } = 
     name: track.name,
     artist: track.artist,
     duration: Number(track.duration) || 0,
+    ...(track.vip ? { vip: true } : {}),
     ...(fresh ? { fresh: true } : {}),
   });
 }
@@ -1332,6 +1333,7 @@ export async function retryCurrentAlternate() {
       name: track.name,
       artist: track.artist,
       duration: Number(track.duration) || 0,
+      ...(track.vip ? { vip: true } : {}),
       fresh: true,
     });
     if (!alt?.url || mine !== token || !wantPlay) return;
@@ -1799,6 +1801,7 @@ async function recoverViaFallback(expectedToken = token) {
       name: track.name,
       artist: track.artist,
       duration: Number(track.duration) || 0,
+      ...(track.vip ? { vip: true } : {}),
     });
     if (!alt?.url || expectedToken !== token || !wantPlay) return false;
     currentUrl = api.withToken(alt.url);
@@ -2444,6 +2447,7 @@ export function init() {
                 name: s.track?.name,
                 artist: s.track?.artist,
                 duration: knownDur,
+                ...(s.track?.vip ? { vip: true } : {}),
                 fresh: true,
               }
             );
@@ -2656,6 +2660,7 @@ export function init() {
             name: track.name,
             artist: track.artist,
             duration: Number(track.duration) || 0,
+            ...(track.vip ? { vip: true } : {}),
             ...(failedSrc.includes('/api/library/audio/') ? { fresh: true } : {}),
           });
           if (low?.url && stillActive()) {

@@ -4,12 +4,12 @@
  *     with song progress without pulsing/flashing stroke-opacity or stroke-width).
  *   - Centered small-to-large typography via GPU transform:scale(1.38) (zero layout
  *     reflow and zero whole-list style invalidation flash).
- *   - Smooth, natural per-character golden sweep (--c) & symmetric sine float
- *     (--g = sin(v * π)) paced across each line's true timestamp span so English
- *     and Chinese songs stay locked to the singer's phrasing without jumping ahead.
+ *   - Smooth 60fps per-character sweep (--c) & float (--g = sin(v * π)) driven by
+ *     exact per-word YRC / Enhanced-LRC timings when available, and phonological
+ *     character weighting with dedicated vocalEnd clamping (so long breathing pauses
+ *     never drag phrases slow).
  *   - Exact timestamp line lookup (locateItemAt(t) with zero artificial early offset)
  *     and conservative interlude insertion (only on true >=16s instrumental breaks).
- *   - Low-power 30fps (32ms) frame cap and 1Hz header readout.
  */
 
 import * as store from './store.js';
@@ -17,8 +17,87 @@ import * as engine from './engine.js';
 import * as api from './api.js';
 
 const DIR = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
-const FRAME_INTERVAL_MS = 32; // ~30fps cap for mobile ProMotion battery efficiency
+const FRAME_INTERVAL_MS = 16; // Smooth ~60fps sweep while full-screen lyrics are open
 const cl = (x) => Math.max(0, Math.min(1, x));
+
+function charVocalWeight(ch) {
+  if (!ch || /^\s$/.test(ch)) return 0.08;
+  if (/^[,.!?;:'"()\[\]{}…—–\-·、，。！？；：“”‘’（）【】《》/\\]$/.test(ch)) return 0.12;
+  if (/^[a-zA-Z0-9]$/.test(ch)) return 0.45;
+  return 1.0;
+}
+
+function computeCharRanges(chars) {
+  const n = chars.length;
+  if (!n) return [];
+  const weights = chars.map(charVocalWeight);
+  const total = weights.reduce((a, b) => a + b, 0) || n;
+  let acc = 0;
+  return weights.map((w) => {
+    const startP = acc / total;
+    acc += w;
+    return { startP, endP: acc / total };
+  });
+}
+
+function mapWordMarksToCharTimes(wordMarks, chars, fallbackEnd) {
+  if (!Array.isArray(wordMarks) || wordMarks.length < 2 || !chars.length) return null;
+  const spans = [];
+  for (let i = 0; i < wordMarks.length; i++) {
+    const m = wordMarks[i];
+    const start = Number(m?.start);
+    if (!Number.isFinite(start)) continue;
+    const nextMarkStart = i + 1 < wordMarks.length ? Number(wordMarks[i + 1]?.start) : 0;
+    const rawEnd = Number(m?.end);
+    const end =
+      Number.isFinite(rawEnd) && rawEnd > start
+        ? rawEnd
+        : nextMarkStart > start
+          ? nextMarkStart
+          : Math.max(start + 0.18, fallbackEnd || start + 0.35);
+    const tChars = Array.from(String(m?.text || ''));
+    if (!tChars.length) continue;
+    const subRanges = computeCharRanges(tChars);
+    const spanDur = Math.max(0.05, end - start);
+    for (let j = 0; j < tChars.length; j++) {
+      spans.push({
+        ch: tChars[j],
+        start: start + subRanges[j].startP * spanDur,
+        end: start + subRanges[j].endP * spanDur,
+      });
+    }
+  }
+  if (!spans.length) return null;
+
+  const out = new Array(chars.length);
+  let spIdx = 0;
+  for (let k = 0; k < chars.length; k++) {
+    if (/^\s$/.test(chars[k])) continue;
+    while (spIdx < spans.length && /^\s$/.test(spans[spIdx].ch)) spIdx++;
+    if (spIdx < spans.length) {
+      out[k] = { start: spans[spIdx].start, end: Math.max(spans[spIdx].start + 0.04, spans[spIdx].end) };
+      spIdx++;
+    }
+  }
+  let lastEnd = spans[0].start;
+  for (let k = 0; k < chars.length; k++) {
+    if (out[k]) {
+      lastEnd = out[k].end;
+      continue;
+    }
+    let nextStart = fallbackEnd || lastEnd + 0.12;
+    for (let j = k + 1; j < chars.length; j++) {
+      if (out[j]) {
+        nextStart = out[j].start;
+        break;
+      }
+    }
+    const st = Math.min(lastEnd, nextStart);
+    out[k] = { start: st, end: Math.max(st + 0.03, nextStart) };
+    lastEnd = out[k].end;
+  }
+  return out;
+}
 
 let overlay = null;
 let root = null;
@@ -130,7 +209,13 @@ function scrollToIndex(i, smooth = true) {
 function currentPlaybackTime() {
   const s = store.get();
   const audio = engine.element?.();
-  if (audio && !audio.paused && !engine.holdingSession?.() && Number.isFinite(audio.currentTime) && audio.currentTime > 0) {
+  if (
+    audio &&
+    !audio.paused &&
+    !engine.holdingSession?.() &&
+    Number.isFinite(audio.currentTime) &&
+    (audio.currentTime > 0 || audio.readyState >= 1)
+  ) {
     return audio.currentTime;
   }
   return Number(s.elapsed) || 0;
@@ -263,13 +348,10 @@ function build(rawLines) {
     }
 
     const chars = Array.from(words);
-    const wordTokens = words.split(/\s+/).filter(Boolean);
-    const isMostlyLatin = /^[a-zA-Z0-9\s,.;:!?'"""''()[\]\-~]+$/.test(words);
-    // Estimate natural vocal duration conservatively: English words take ~0.42s/word
-    // (or ~0.16s/char), CJK takes ~0.28s/char, plus sustained tail buffer.
-    const estimatedVocal = isMostlyLatin
-      ? Math.max(2.6, Math.min(11.5, 2.2 + Math.max(wordTokens.length * 0.45, chars.length * 0.14)))
-      : Math.max(2.2, Math.min(10.0, 2.0 + chars.length * 0.26));
+    const charRanges = computeCharRanges(chars);
+    const totalWeight = chars.reduce((acc, ch) => acc + charVocalWeight(ch), 0);
+    // Natural vocal duration based on sung syllables: ~0.30s per weighted unit + sustained onset/tail
+    const estimatedVocal = Math.max(1.3, Math.min(11.5, 0.9 + totalWeight * 0.3));
 
     const explicitEnd =
       Number(line.endTime) > start + 0.4 && Number(line.endTime) <= nextStart
@@ -288,15 +370,32 @@ function build(rawLines) {
     const lineEnd = explicitEnd > 0
       ? explicitEnd
       : hasLongInterlude
-        ? start + estimatedVocal
+        ? Math.max(start + 1.8, start + estimatedVocal)
         : Math.max(start + 0.5, nextStart - Math.min(0.22, span * 0.06));
+
+    const charTimes = mapWordMarksToCharTimes(line.wordMarks, chars, lineEnd);
+    const lastWordEnd = charTimes?.length ? charTimes[charTimes.length - 1].end : 0;
+    const lineSpan = Math.max(0.4, lineEnd - start);
+    let vocalEnd = lineEnd;
+    if (lastWordEnd > start + 0.25) {
+      vocalEnd = lastWordEnd;
+    } else if (explicitEnd > start + 0.4) {
+      vocalEnd = explicitEnd;
+    } else if (lineSpan > estimatedVocal * 1.38) {
+      vocalEnd = Math.min(lineEnd, start + estimatedVocal * 1.28);
+    } else if (lineSpan > estimatedVocal) {
+      vocalEnd = start + estimatedVocal + (lineSpan - estimatedVocal) * 0.45;
+    }
 
     items.push({
       gap: false,
       time: start,
       end: lineEnd,
+      vocalEnd: Math.max(start + 0.35, vocalEnd),
       words,
       chars,
+      charRanges,
+      charTimes,
       roma: line.roma || '',
       trans: line.trans || '',
       rawIndex: i,
@@ -442,12 +541,22 @@ function paintFrame(t, forceScroll = false) {
   const cur = items[i];
   if (!cur || !cur.cs.length) return;
 
-  const p = cl((t - cur.time) / Math.max(0.3, cur.end - cur.time));
+  const sweepEnd = cur.gap ? cur.end : cur.vocalEnd || cur.end;
+  const p = cl((t - cur.time) / Math.max(0.28, sweepEnd - cur.time));
   const n = cur.cs.length;
 
   for (let k = 0; k < n; k++) {
     const c = cur.cs[k];
-    const v = cl(p * n - k);
+    let v;
+    const ct = !cur.gap && cur.charTimes?.[k];
+    if (ct) {
+      v = cl((t - ct.start) / Math.max(0.05, ct.end - ct.start));
+    } else if (!cur.gap && cur.charRanges?.[k]) {
+      const cr = cur.charRanges[k];
+      v = cl((p - cr.startP) / Math.max(0.015, cr.endP - cr.startP));
+    } else {
+      v = cl(p * n - k);
+    }
     const g = v > 0 && v < 1 ? Math.sin(v * Math.PI) : 0;
 
     if (Math.abs(v - (c._v ?? -1)) < 0.005 && Math.abs(g - (c._g ?? -1)) < 0.005) {

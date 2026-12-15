@@ -2157,15 +2157,15 @@ await test("v180 regressions: custom-domain R2 relative URLs, strict cross-sourc
     readFile("public/styles/vane.css", "utf8"),
     readFile("functions/api/_members.js", "utf8"),
   ]);
-  assert.match(indexHtml, /data-app-version="v182"/);
+  assert.match(indexHtml, /data-app-version="v183"/);
   assert.match(bootJs, /hasGateUrlHint/);
-  assert.match(bootJs, /var VER = 'v182'/);
-  assert.match(swJs, /vplayer-runtime-v182/);
+  assert.match(bootJs, /var VER = 'v183'/);
+  assert.match(swJs, /vplayer-runtime-v183/);
   assert.match(swJs, /vplayer-covers-v4/);
   assert.match(engineJs, /const WANT_ANALYSER = false/);
   assert.match(engineJs, /isShortTrialClip/);
-  assert.match(mainJs, /APP_BUILD_VER = 'V182'/);
-  assert.match(mainJs, /\/sw\.js\?v=v182/);
+  assert.match(mainJs, /APP_BUILD_VER = 'V183'/);
+  assert.match(mainJs, /\/sw\.js\?v=v183/);
   assert.match(mainJs, /syncCoversAcrossLists/);
   assert.match(mainJs, /scheduleSaveSession/);
   assert.match(mainJs, /needsPreGateWait/);
@@ -2243,6 +2243,145 @@ await test("v180 regressions: custom-domain R2 relative URLs, strict cross-sourc
   assert.match(mainJs, /loadMoreSearch/);
   assert.match(mainJs, /applyChartPlatformFilter/);
   assert.match(mainJs, /GESTURE_TIP_KEY/);
+
+  // 9. v183 gate badge copy & 4 verified non-Jay starter tracks
+  assert.match(indexHtml, /class="gate__badge">INVITE ONLY<\/span>/);
+  assert.ok(!indexHtml.includes("私有声场 · INVITE ONLY"), ".gate__badge must keep only INVITE ONLY");
+  assert.match(mainJs, /const starter = \[\s*\{ id: '569200213'[\s\S]*毛不易[\s\S]*65766[\s\S]*陈奕迅[\s\S]*233931[\s\S]*邓紫棋[\s\S]*1293886117[\s\S]*李荣浩[\s\S]*\]/);
+  assert.ok(!/const starter = \[[^\]]*周杰伦/.test(mainJs), "starter playlist must replace Jay Chou tracks with 4 other artists");
+});
+
+await test("v183 original-vocal search/VIP priority & word-level YRC/weighted lyric sweep contracts", async () => {
+  __test.clearLxHealth();
+
+  // 1. Hard instrumental rejection + original artist requirement in scoreMatchedSongCandidate
+  assert.equal(__test.isInstrumentalTrack({ name: "晴天 (钢琴版) [原唱: 周杰伦]", album: "钢琴轻音乐", artist: "钢琴家" }), true);
+  const instScore = __test.scoreMatchedSongCandidate(
+    { id: "9001", name: "晴天 (伴奏)", artist: "周杰伦", album: "叶惠美", duration: 269 },
+    { name: "晴天", artist: "周杰伦", duration: 269 }
+  );
+  assert.ok(instScore.score < 0 && !instScore.titleMatched, "same-artist accompaniment/instrumental must be hard rejected");
+
+  const coverScore = __test.scoreMatchedSongCandidate(
+    { id: "2668397359", name: "晴天 (原唱 周杰伦)", artist: "RyaVocal", album: "晴天", duration: 271 },
+    { name: "晴天", artist: "周杰伦", duration: 269 }
+  );
+  assert.ok(coverScore.score < 30, "wrong-artist cover must not clear strict match threshold");
+
+  const picked = __test.pickScoredSongCandidate(
+    [
+      { id: "1945894789", name: "晴天 (钢琴版) [原唱: 周杰伦]", ar: [{ name: "轻音乐" }], al: { name: "钢琴曲" }, dt: 269000 },
+      { id: "2668397359", name: "晴天 (原唱 周杰伦)", ar: [{ name: "RyaVocal" }], al: { name: "翻唱" }, dt: 270000 },
+      { id: "186016", name: "晴天", ar: [{ name: "周杰伦" }], al: { name: "叶惠美" }, dt: 269000, fee: 8 },
+    ],
+    { name: "晴天", artist: "周杰伦", duration: 269 },
+    (s) => ({
+      id: String(s.id),
+      name: s.name,
+      artist: s.ar.map((a) => a.name).join(" "),
+      album: s.al.name,
+      duration: Math.round(s.dt / 1000),
+      vip: s.fee === 1,
+    })
+  );
+  assert.equal(picked?.item?.id, "186016", "pickScoredSongCandidate must prioritize original studio vocal");
+
+  // 2. Search ranking + cross-source original supplementation when NetEase only returns piano/covers/wrong-song
+  const realFetch = globalThis.fetch;
+  const state = freshState();
+  globalThis.fetch = async (input) => {
+    const u = String(input?.url ?? input);
+    if (u.includes("music.163.com/api/cloudsearch/pc")) {
+      return new Response(JSON.stringify({
+        result: {
+          songs: [
+            { id: 3419724488, name: "我爱你", ar: [{ name: "周杰伦♚" }], al: { name: "我爱你", picUrl: "http://p1.music.126.net/w.jpg" }, dt: 180000, fee: 0 },
+            { id: 1945894789, name: "晴天 (钢琴版) [原唱: 周杰伦]", ar: [{ name: "轻音乐" }], al: { name: "钢琴曲", picUrl: "http://p1.music.126.net/p.jpg" }, dt: 269000, fee: 0 },
+            { id: 2668397359, name: "晴天 (原唱 周杰伦)", ar: [{ name: "RyaVocal" }], al: { name: "Cover", picUrl: "http://p1.music.126.net/r.jpg" }, dt: 270000, fee: 8 },
+          ],
+        },
+      }), { status: 200 });
+    }
+    if (u.includes("u.y.qq.com/cgi-bin/musicu.fcg")) {
+      return new Response(JSON.stringify({
+        req_0: {
+          data: {
+            body: {
+              song: {
+                list: [
+                  { mid: "0039MnYb0qxYhV", name: "晴天", singer: [{ name: "周杰伦" }], album: { name: "叶惠美", mid: "000MkMni19ClKG" }, interval: 269, pay: { pay_play: 1 } },
+                ],
+              },
+            },
+          },
+        },
+      }), { status: 200 });
+    }
+    // VIP Meting trial (<720KB) should be rejected on checkDirectSize=true
+    if (u.includes("api.qijieya.cn/meting")) {
+      return new Response(null, { status: 302, headers: { location: "https://m7.music.126.net/vip-trial.mp3" } });
+    }
+    if (u.includes("m7.music.126.net/vip-trial.mp3")) {
+      return new Response(new Uint8Array(16), { status: 206, headers: { "content-type": "audio/mpeg", "content-range": "bytes 0-15/480000" } });
+    }
+    if (u.includes("api.injahow.cn/meting")) {
+      return new Response(null, { status: 302, headers: { location: "https://qq.cdn.test/qingtian-real-10mb.mp3" } });
+    }
+    if (u.includes("qq.cdn.test/qingtian-real-10mb.mp3")) {
+      return new Response(new Uint8Array(16), { status: 206, headers: { "content-type": "audio/mpeg", "content-range": "bytes 0-15/10485760" } });
+    }
+    return new Response("not found", { status: 404 });
+  };
+  try {
+    const sr = await call(state, `search?q=${encodeURIComponent("晴天 周杰伦")}&source=163&via=lx`, { token: "member-token" });
+    assert.equal(sr.status, 200, JSON.stringify(sr.json));
+    assert.equal(sr.json.items[0].name, "晴天", "wrong-title track by matching artist must not beat QQ original 晴天");
+    assert.equal(sr.json.items[0].artist, "周杰伦", "search must promote genuine original artist above covers & piano");
+    assert.equal(sr.json.items[0].vip, true, "VIP status must propagate in search items");
+    assert.equal(sr.json.items[sr.json.items.length - 1].name, "晴天 (钢琴版) [原唱: 周杰伦]", "instrumental piano must sink to bottom");
+
+    // VIP original must not lose to free covers in prioritizeOriginalSearchItems
+    const rankedGu = __test.prioritizeOriginalSearchItems([
+      { id: "1901371647", name: "孤勇者", artist: "陈奕迅", album: "孤勇者", vip: true },
+      { id: "3443814109", name: "孤勇者", artist: "DJ阿福", album: "孤勇者", vip: false },
+      { id: "2669933439", name: "孤勇者 (童声版)", artist: "王静瑶", album: "童星集", vip: false },
+    ], "孤勇者");
+    assert.equal(rankedGu[0].artist, "陈奕迅", "VIP studio original must stay ranked #1 ahead of free covers");
+
+    // Playing VIP track skips 480KB trial preview and resolves full 10MB cross-source stream
+    const songRes = await call(
+      state,
+      `song?id=186016&via=lx&vip=1&name=${encodeURIComponent("晴天")}&artist=${encodeURIComponent("周杰伦")}&duration=269`,
+      { token: "member-token" }
+    );
+    assert.equal(songRes.status, 200, JSON.stringify(songRes.json));
+    assert.ok(!songRes.json.song.url.includes("vip-trial"), "480KB VIP trial clip must be rejected across Meting pool");
+    assert.equal(songRes.json.song.url, "https://qq.cdn.test/qingtian-real-10mb.mp3");
+  } finally {
+    __test.clearLxHealth();
+    globalThis.fetch = realFetch;
+  }
+
+  // 3. YRC -> Enhanced LRC conversion + api.parseLyrics wordMarks + lyrics.js sweep weights
+  const sampleYrc = [
+    '{"t":0,"c":[{"tx":"作词 : 毛不易"}]}',
+    '[10000,1500](10000,300,0)一(10300,400,0)杯(10700,800,0)敬(11500,500,0)朝(12000,500,0)阳',
+    '[20000,1200](20000,400,0)Hello (20400,800,0)world',
+    '[25000,1200](25000,500,0)再(25500,700,0)见',
+  ].join('\n');
+  const enhanced = __test.yrcToEnhancedLrc(sampleYrc);
+  assert.ok(enhanced.includes("[00:10.000]<00:10.000>一<00:10.300>杯<00:10.700>敬"), "yrcToEnhancedLrc must emit Enhanced LRC word tags and skip JSON header rows");
+
+  const apiMod = await import("../public/src/api.js");
+  const parsedEnhanced = apiMod.parseLyrics(enhanced, "", "");
+  assert.equal(parsedEnhanced.length, 3);
+  assert.equal(parsedEnhanced[0].words, "一杯敬朝阳");
+  assert.equal(parsedEnhanced[0].wordMarks.length, 5);
+  assert.equal(parsedEnhanced[0].wordMarks[0].start, 10);
+  assert.equal(parsedEnhanced[0].wordMarks[1].start, 10.3);
+  assert.equal(parsedEnhanced[1].words, "Hello world");
+  assert.equal(parsedEnhanced[1].wordMarks[0].start, 20);
+  assert.equal(parsedEnhanced[1].wordMarks[1].start, 20.4);
 });
 
 /* --------------------------------- report --------------------------------- */

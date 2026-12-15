@@ -1663,7 +1663,12 @@ async function runDownload(item, pinned = true, requested = null, auto = false) 
   holdDownloadLock();
 
   try {
-    const resolved = await api.song(id, level, undefined, store.get().resolver, undefined, { name: item.name, artist: item.artist });
+    const resolved = await api.song(id, level, undefined, store.get().resolver, undefined, {
+      name: item.name,
+      artist: item.artist,
+      duration: Number(item.duration) || 0,
+      ...(item.vip ? { vip: true } : {}),
+    });
 
     // The resolve returns null for anything the upstream omitted — QQ leaves out
     // name and singer entirely — so it cannot be stored as-is. The list row
@@ -3226,14 +3231,10 @@ function chartFailureNote(err) {
 }
 
 const FALLBACK_CHART_TRACKS = [
-  { id: '185811', source: '163', name: '一路向北', artist: '周杰伦', album: 'J III', h: 275 },
-  { id: '186016', source: '163', name: '晴天', artist: '周杰伦', album: '叶惠美', h: 195 },
-  { id: '186001', source: '163', name: '七里香', artist: '周杰伦', album: '七里香', h: 150 },
-  { id: '185809', source: '163', name: '夜曲', artist: '周杰伦 / 方文山', album: '十一月的萧邦', h: 225 },
-  { id: '186119', source: '163', name: '反方向的钟', artist: '周杰伦', album: 'Jay', h: 20 },
-  { id: '185708', source: '163', name: '稻香', artist: '周杰伦', album: '魔杰座', h: 95 },
-  { id: '418603077', source: '163', name: '告白气球', artist: '周杰伦', album: '周杰伦的床边故事', h: 340 },
-  { id: '185668', source: '163', name: '青花瓷', artist: '周杰伦', album: '我很忙', h: 200 },
+  { id: '569200213', source: '163', name: '消愁', artist: '毛不易', album: '平凡的一天', duration: 261, h: 225, cover: 'https://p1.music.126.net/vmCcDvD1H04e9gm97xsCqg==/109951163350929740.jpg' },
+  { id: '65766', source: '163', name: '富士山下', artist: '陈奕迅', album: 'What\'s Going On…?', duration: 259, h: 195, cover: 'https://p1.music.126.net/oSMs7RzJFx0TgWCqRC8XjA==/109951171844247587.jpg' },
+  { id: '233931', source: '163', name: '泡沫', artist: 'G.E.M.邓紫棋', album: 'Xposed', duration: 259, h: 340, cover: 'https://p2.music.126.net/3XEICRFzQPrHPUMD0xm1Jw==/109951163069323980.jpg' },
+  { id: '1293886117', source: '163', name: '年少有为', artist: '李荣浩', album: '耳朵', duration: 279, h: 275, cover: 'https://p1.music.126.net/tt8xwK-ASC2iqXNUXYKoDQ==/109951163606377163.jpg' },
 ];
 
 function applyBuiltInChart() {
@@ -8480,18 +8481,17 @@ async function boot() {
       paintContext();
     } else {
       const starter = [
-        { id: '186016', source: '163', name: '晴天', artist: '周杰伦', album: '叶惠美', duration: 269, h: 195 },
-        { id: '186001', source: '163', name: '七里香', artist: '周杰伦', album: '七里香', duration: 299, h: 150 },
-        { id: '185809', source: '163', name: '夜曲', artist: '周杰伦 / 方文山', album: '十一月的萧邦', duration: 226, h: 225 },
-        { id: '186119', source: '163', name: '反方向的钟', artist: '周杰伦', album: 'Jay', duration: 255, h: 20 },
-        { id: '185811', source: '163', name: '一路向北', artist: '周杰伦', album: 'J III', duration: 295, h: 275 },
+        { id: '569200213', source: '163', name: '消愁', artist: '毛不易', album: '平凡的一天', duration: 261, h: 225, cover: 'https://p1.music.126.net/vmCcDvD1H04e9gm97xsCqg==/109951163350929740.jpg' },
+        { id: '65766', source: '163', name: '富士山下', artist: '陈奕迅', album: 'What\'s Going On…?', duration: 259, h: 195, cover: 'https://p1.music.126.net/oSMs7RzJFx0TgWCqRC8XjA==/109951171844247587.jpg' },
+        { id: '233931', source: '163', name: '泡沫', artist: 'G.E.M.邓紫棋', album: 'Xposed', duration: 259, h: 340, cover: 'https://p2.music.126.net/3XEICRFzQPrHPUMD0xm1Jw==/109951163069323980.jpg' },
+        { id: '1293886117', source: '163', name: '年少有为', artist: '李荣浩', album: '耳朵', duration: 279, h: 275, cover: 'https://p1.music.126.net/tt8xwK-ASC2iqXNUXYKoDQ==/109951163606377163.jpg' },
       ];
       store.set({
         tracks: starter,
         favorites: starter,
         index: 0,
         track: starter[0],
-        duration: 269,
+        duration: 261,
         playlistName: '典藏精选',
       });
       queueList.render(true);
@@ -8524,7 +8524,7 @@ async function boot() {
   // draws the real active track + cover rather than "Nothing on the air".
   setMainStageMode(mainStageMode);
 
-  const APP_BUILD_VER = 'V182';
+  const APP_BUILD_VER = 'V183';
   const verBadgeEarly = document.querySelector('#settingsScrim .vr');
   if (verBadgeEarly) {
     verBadgeEarly.textContent = `VANE · ${APP_BUILD_VER}`;
@@ -8752,7 +8752,7 @@ async function boot() {
       if (ctrlUrl.includes(`v=${APP_BUILD_VER.toLowerCase()}`)) return;
       markUpdateReady();
     });
-    navigator.serviceWorker.register('/sw.js?v=v182', { updateViaCache: 'none' }).then((reg) => {
+    navigator.serviceWorker.register('/sw.js?v=v183', { updateViaCache: 'none' }).then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
   }
