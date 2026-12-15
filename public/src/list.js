@@ -43,7 +43,7 @@ function bindAction(btn, action, cell) {
       clearTimeout(btn._armTimer);
       btn.classList.remove('is-armed');
       btn.dataset.armed = '';
-      action.run(item, index);
+      action.run(item, index, btn);
       return;
     }
 
@@ -239,6 +239,24 @@ export class TrackList {
   /** Actions are rebuilt only when the action set for a row actually changes. */
   #fillActions(cell, item, index) {
     const actions = this.getActions(item, index);
+    const setBtnGlyph = (btn, icon) => {
+      btn.textContent = '';
+      if (icon === 'more') {
+        const svg = document.createElementNS?.('http://www.w3.org/2000/svg', 'svg') || document.createElement('svg');
+        svg.setAttribute('viewBox', '0 0 24 24');
+        svg.setAttribute('fill', 'currentColor');
+        for (const cx of ['5', '12', '19']) {
+          const c = document.createElementNS?.('http://www.w3.org/2000/svg', 'circle') || document.createElement('circle');
+          c.setAttribute('cx', cx);
+          c.setAttribute('cy', '12');
+          c.setAttribute('r', '1.8');
+          svg.append(c);
+        }
+        btn.append(svg);
+      } else {
+        btn.innerHTML = `<svg viewBox="0 0 24 24"><use href="#${ICONS[icon] || icon}"/></svg>`;
+      }
+    };
     const key = actions.map((a) => a.icon).join('|');
     if (cell.actionKey === key) {
       // Same buttons, new closure targets.
@@ -266,7 +284,7 @@ export class TrackList {
       btn.classList.toggle('is-on', Boolean(action.on));
       btn.classList.toggle('is-badge', Boolean(action.badge));
       btn.disabled = Boolean(action.badge);
-      btn.innerHTML = `<svg viewBox="0 0 24 24"><use href="#${ICONS[action.icon] || action.icon}"/></svg>`;
+      setBtnGlyph(btn, action.icon);
       bindAction(btn, action, cell);
       cell.tail.append(btn);
     }

@@ -403,19 +403,16 @@ function paintDialAndHeader(t) {
   const sec = Math.floor(t);
   if (sec !== lastSec) {
     lastSec = sec;
-    const dir = DIR[Math.round(deg / 45) % 8];
-    const degText = String(Math.round(deg) % 360).padStart(3, '0');
-    const bft = api.forceOf?.(api.resolveQuality?.(s.quality));
-    const bftTag = bft != null ? ` · BFT ${bft}` : '';
+    const totalDur = Number(s.duration) > 0 ? Number(s.duration) : 0;
     if (bearingEl) {
-      bearingEl.textContent = `${dir} ${degText}°${bftTag} · ${stamp(t)}`;
+      bearingEl.textContent = totalDur > 0 ? `${stamp(t)} / ${stamp(totalDur)}` : stamp(t);
     }
     if (hudReadoutEl) {
       const idxTag =
         activeIdx >= 0 && items.length
-          ? `L${String(activeIdx + 1).padStart(2, '0')}/${String(items.length).padStart(2, '0')}`
-          : 'STBY';
-      hudReadoutEl.textContent = `VANE // ${dir} ${degText}° // ${idxTag}`;
+          ? `${activeIdx + 1}/${items.length}`
+          : '待播';
+      hudReadoutEl.textContent = `歌词 · ${stamp(t)} · ${idxTag}`;
     }
   }
 }
@@ -522,7 +519,7 @@ function updateSeekTarget() {
     const show = bestIdx !== activeIdx;
     seekBar.hidden = !show;
     seekBar.classList.toggle('on', show);
-    seekBtn.textContent = `▶ ${stamp(item.time)} · 跳播`;
+    seekBtn.textContent = `▶ 跳播 ${stamp(item.time)}`;
   }
 }
 

@@ -1,3 +1,20 @@
+# v180 · 亲友全端体验打磨：歌词悬浮播控、行菜单、分平台榜单、搜索分页与设置重排
+
+1. **音质档位与全端白话文案优化（`public/src/api.js`、`public/src/lyrics.js`、`public/index.html`、`public/src/main.js`）**：
+   - `api.QUALITY` 以直观音质等级作为主标题（`智能自动 / 流畅 128K / 高清 320K / 无损 FLAC / 高解析 24bit / 至臻母带`），保留航海风级（`轻风 / 强风 / 大风 / 狂风 / 飓风`）作为副标题与音质弹层徽章；`api.labelOf()` 同步输出清晰组合标签。
+   - 清理界面内部术语：移除全屏歌词 `N 000°` / `STBY`（改为 `歌词 · 0:23` 进度与 `▶ 跳播 0:00` 胶囊），并将设置与按钮文案中的 `XPBD 物理摆动`、`入库`、`我的上传申请` 优化为「物理垂摆挂绳」、「存云端 / 确认上传」、「我的曲库推荐」。
+2. **全屏歌词迷你播控条 & 铭牌手势轻提示（`public/index.html`、`public/styles/vane.css`、`public/src/main.js`）**：
+   - `#lyricOverlay` 底部新增悬浮玻璃胶囊播控条（`.lyric-ctl`：`上一首 / 播放暂停 / 下一首 / 收藏 / 复制分享链接`），歌词滚动区底部自动预留安全内边距。
+   - 3D 挂绳铭牌舞台底部新增一次性可关闭手势提示条（`#lanyardGestureTip`：`轻点铭牌看歌词 · 左右甩切歌 · 下拉出歌票`），点「知道了」持久化不再打扰；同步收紧窄屏移动端的垂直间距。
+3. **分平台榜单筛选、搜索加载更多与列表 `···` 快捷菜单（`public/src/api.js`、`public/src/list.js`、`public/index.html`、`public/styles/vane.css`、`public/src/main.js`）**：
+   - 榜单页顶部新增平台切换栏（`#chartPlatformPick`：`全部 / 网易云 / QQ 音乐 / 酷狗`），切换平台自动筛选对应榜单并定位首榜。
+   - 搜索支持分批分页（`api.search` 透传 `offset` / `limit`）：列表底部提供 `#searchMoreBar`（`加载更多结果`），自动去重追加并更新本地搜索缓存。
+   - `TrackList` 集成紧凑 `more`（`···`）上下文菜单 `#rowMenu`（单行最多 3 个动作图标）：集中提供「设为下一首播 / 加入队列末尾 / 复制分享链接 / 下载到本机 / 存到共享曲库」（含云端管理员二次确认删除），并支持 `?song=` 分享直达链接生成。
+4. **设置页高频优先重排与折叠整合（`public/index.html`）**：
+   - 调整设置页分组优先级为：`安装到桌面 (#installRow)` → `我的通行证与共享 (#memberRow)` → `播放与常用设置 (#resolverRow)` → `离线与存储 (#storageRow)` → `折叠扩展组 (#ambienceFold / #lockScreenGroup / #batchImportFold / #advancedSettingsFold)`，将氛围白噪音、容量配额与常驻/自动缓存等低频项优雅折叠收纳。
+
+---
+
 # v179 · 修复列表（榜单/队列/云端）封面未加载与云端封面回填
 
 1. **根治 `v178` 列表封面（榜单、队列、云端、搜索、收藏）不加载问题（`public/src/list.js`、`public/styles/vane.css`、`public/sw.js`）**：

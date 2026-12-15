@@ -2013,7 +2013,7 @@ await test("v177 regressions: personalized /api/manifest handoff, mt param extra
   assert.match(mainJs, /function syncPwaManifestLink/);
 });
 
-await test("v178 regressions: custom-domain R2 relative URLs, strict cross-source title scoring, trial-clip filtering, soft-miss hysteresis, and zero-flash member polish", async () => {
+await test("v180 regressions: custom-domain R2 relative URLs, strict cross-source title scoring, trial-clip filtering, and v180 UX contracts", async () => {
   const { readFile } = await import("node:fs/promises");
   const { trackAsSong } = await import("../functions/api/_library.js");
   __test.clearLxHealth();
@@ -2133,29 +2133,62 @@ await test("v178 regressions: custom-domain R2 relative URLs, strict cross-sourc
     globalThis.fetch = realFetchBackup;
   }
 
-  // 6. Frontend v178 stability & UX contracts
-  const [indexHtml, bootJs, swJs, engineJs, mainJs, listJs, css] = await Promise.all([
+  // 6. Frontend v180 stability, copy & UX contracts
+  const [indexHtml, bootJs, swJs, engineJs, mainJs, listJs, apiJs, lyricsJs, css] = await Promise.all([
     readFile("public/index.html", "utf8"),
     readFile("public/src/boot-ios.js", "utf8"),
     readFile("public/sw.js", "utf8"),
     readFile("public/src/engine.js", "utf8"),
     readFile("public/src/main.js", "utf8"),
     readFile("public/src/list.js", "utf8"),
+    readFile("public/src/api.js", "utf8"),
+    readFile("public/src/lyrics.js", "utf8"),
     readFile("public/styles/vane.css", "utf8"),
   ]);
-  assert.match(indexHtml, /data-app-version="v179"/);
+  assert.match(indexHtml, /data-app-version="v180"/);
   assert.match(bootJs, /hasGateUrlHint/);
-  assert.match(swJs, /vplayer-runtime-v179/);
+  assert.match(bootJs, /var VER = 'v180'/);
+  assert.match(swJs, /vplayer-runtime-v180/);
   assert.match(swJs, /vplayer-covers-v4/);
   assert.match(engineJs, /const WANT_ANALYSER = false/);
   assert.match(engineJs, /isShortTrialClip/);
+  assert.match(mainJs, /APP_BUILD_VER = 'V180'/);
+  assert.match(mainJs, /\/sw\.js\?v=v180/);
   assert.match(mainJs, /needsPreGateWait/);
   assert.match(mainJs, /advancedSettingsFold/);
   assert.match(mainJs, /e\.isComposing/);
   assert.match(listJs, /loading = 'eager'/);
   assert.match(listJs, /cell\.art\.classList\.remove\('is-empty'\)/);
+  assert.match(listJs, /action\.run\(item, index, btn\)/);
+  assert.match(apiJs, /subName:\s*'轻风'/);
+  assert.match(apiJs, /Number\(opts\?\.offset\) > 0/);
+  assert.match(lyricsJs, /▶ 跳播/);
   assert.match(css, /opacity 0\.18s ease/);
   assert.match(css, /\.row__thumb\.th\.has-art \.row__art:not\(\.is-empty\)/);
+  assert.match(css, /\.lyric-ctl/);
+  assert.match(css, /\.pop\.row-menu/);
+
+  // 7. v180 hierarchy, pagination, lyric controls & terminology checks
+  assert.match(indexHtml, /id="lyricPrevBtn"[\s\S]*id="lyricPlayBtn"[\s\S]*id="lyricNextBtn"[\s\S]*id="lyricFavBtn"[\s\S]*id="lyricShareBtn"/);
+  assert.match(indexHtml, /id="chartPlatformPick"[\s\S]*data-plat="163"[\s\S]*data-plat="qq"[\s\S]*data-plat="kg"/);
+  assert.match(indexHtml, /id="searchMoreBar"[\s\S]*id="searchLoadMoreBtn"/);
+  assert.match(indexHtml, /id="rowMenu"/);
+  assert.match(indexHtml, /id="lanyardGestureTip"[\s\S]*id="lanyardGestureTipClose"/);
+  assert.match(indexHtml, /id="ambienceFold"/);
+  assert.ok(!/<details\b[^>]*\bopen\b/i.test(indexHtml), "no <details> should carry open attribute");
+  const posInstall = indexHtml.indexOf('id="installRow"');
+  const posMember = indexHtml.indexOf('id="memberRow"');
+  const posResolver = indexHtml.indexOf('id="resolverRow"');
+  const posStorage = indexHtml.indexOf('id="storageRow"');
+  const posAdvanced = indexHtml.indexOf('id="advancedGroup"');
+  assert.ok(posInstall > 0 && posInstall < posMember && posMember < posResolver && posResolver < posStorage && posStorage < posAdvanced,
+    "Settings cards must follow Install -> Member -> Playback -> Storage -> Advanced order");
+  assert.ok(!indexHtml.includes("VANE // N 000°") && !indexHtml.includes("N 000° · 0:00") && !indexHtml.includes("XPBD"),
+    "Technical telemetry strings VANE // N 000° / N 000° · 0:00 / XPBD should not appear in lyrics/settings UI");
+  assert.match(mainJs, /openRowMenu/);
+  assert.match(mainJs, /loadMoreSearch/);
+  assert.match(mainJs, /applyChartPlatformFilter/);
+  assert.match(mainJs, /GESTURE_TIP_KEY/);
 });
 
 /* --------------------------------- report --------------------------------- */

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN" data-pass-skin="true" data-stage-mode="lanyard" data-app-version="v179">
+<html lang="zh-CN" data-pass-skin="true" data-stage-mode="lanyard" data-app-version="v180">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
@@ -18,8 +18,8 @@
 <link rel="icon" href="/img/vane.svg" type="image/svg+xml">
 <link rel="icon" href="/img/vane-192.png" sizes="192x192" type="image/png">
 <link rel="apple-touch-icon" href="/img/vane-180.png">
-<script src="/src/boot-ios.js?v=v179"></script>
-<link rel="stylesheet" href="/styles/vane.css?v=v179">
+<script src="/src/boot-ios.js?v=v180"></script>
+<link rel="stylesheet" href="/styles/vane.css?v=v180">
 <link rel="preconnect" href="https://p1.music.126.net" crossorigin>
 </head>
 <body>
@@ -110,7 +110,7 @@
     <i class="lyric-hud__mark lyric-hud__mark--tr"></i>
     <i class="lyric-hud__mark lyric-hud__mark--bl"></i>
     <i class="lyric-hud__mark lyric-hud__mark--br"></i>
-    <span class="lyric-hud__telemetry num" id="lyricHudReadout">VANE // N 000° // STBY</span>
+    <span class="lyric-hud__telemetry num" id="lyricHudReadout">歌词 · 待播</span>
   </div>
   <div class="dialbg" aria-hidden="true">
     <svg viewBox="0 0 400 400" aria-hidden="true">
@@ -134,9 +134,9 @@
   <div class="oh lyric-overlay__head">
     <div class="lyric-overlay__tt">
       <b class="lyric-overlay__info" id="lyricInfo"></b>
-      <span class="lyric-overlay__brg num" id="lyricBearing">N 000° · 0:00</span>
+      <span class="lyric-overlay__brg num" id="lyricBearing">0:00</span>
     </div>
-    <button type="button" class="ib lyric-overlay__card" id="lyricCardBtn" aria-label="生成歌词海图签" title="生成航海日志歌词明信片">
+    <button type="button" class="ib lyric-overlay__card" id="lyricCardBtn" aria-label="生成分享歌票" title="生成分享歌票">
       <svg viewBox="0 0 24 24"><use href="#i-copy"/></svg>
     </button>
     <button class="ib lyric-overlay__close" id="lyricClose" aria-label="关闭歌词">
@@ -145,11 +145,29 @@
   </div>
   <div class="lyric-seekbar" id="lyricSeekBar" hidden>
     <span class="lyric-seekbar__line"></span>
-    <button type="button" class="lyric-seekbar__pill num" id="lyricSeekBtn">▶ 0:00 · 跳播</button>
+    <button type="button" class="lyric-seekbar__pill num" id="lyricSeekBtn">▶ 跳播 0:00</button>
     <span class="lyric-seekbar__line"></span>
   </div>
   <div class="lyrics" id="lyrics">
     <div class="empty"><strong>没有歌词</strong>播放后歌词自动跟随</div>
+  </div>
+  <div class="lyric-ctl" id="lyricCtl" role="group" aria-label="全屏歌词播控">
+    <button type="button" class="lyric-ctl__btn" id="lyricPrevBtn" title="上一首" aria-label="上一首">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6h2v12H6V6zm3.5 6 8.5 6V6l-8.5 6z" fill="currentColor"/></svg>
+    </button>
+    <button type="button" class="lyric-ctl__btn lyric-ctl__play" id="lyricPlayBtn" title="播放 / 暂停" aria-label="播放 / 暂停">
+      <svg class="ic-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5-11-6.5z" fill="currentColor"/></svg>
+      <svg class="ic-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h3.5v14H7V5zm6.5 0H17v14h-3.5V5z" fill="currentColor"/></svg>
+    </button>
+    <button type="button" class="lyric-ctl__btn" id="lyricNextBtn" title="下一首" aria-label="下一首">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 6h2v12h-2V6zM6 18l8.5-6L6 6v12z" fill="currentColor"/></svg>
+    </button>
+    <button type="button" class="lyric-ctl__btn lyric-ctl__fav" id="lyricFavBtn" title="收藏" aria-label="收藏">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.4 4.8 13.7a4.9 4.9 0 0 1 0-7 4.7 4.7 0 0 1 6.7 0l.5.5.5-.5a4.7 4.7 0 0 1 6.7 0 4.9 4.9 0 0 1 0 7L12 20.4z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
+    </button>
+    <button type="button" class="lyric-ctl__btn" id="lyricShareBtn" title="复制分享链接" aria-label="复制分享链接">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="17.5" cy="5.5" r="2.3" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="6.5" cy="12" r="2.3" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="17.5" cy="18.5" r="2.3" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="m8.6 10.9 6.8-4.2M8.6 13.1l6.8 4.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+    </button>
   </div>
 </div>
 <div class="cursor-aura" id="cursorAura" aria-hidden="true"></div>
@@ -282,6 +300,10 @@
             </div>
           </div>
           <div class="stage-lanyard__host" id="stageLanyardHost"></div>
+          <div class="stage-lanyard__tip" id="lanyardGestureTip" hidden>
+            <span>轻点铭牌看歌词 · 左右甩切歌 · 下拉出歌票</span>
+            <button type="button" class="stage-lanyard__tip-close" id="lanyardGestureTipClose" aria-label="知道了">知道了</button>
+          </div>
         </div>
         <div class="dialwrap" id="dialWrapBox">
           <button type="button" class="stage-mode-pill stage-mode-pill--dial" id="dialToPassBtn" title="切换回 3D 挂绳铭牌">3D 铭牌</button>
@@ -546,6 +568,9 @@
         <div class="scroller" id="searchScroller">
           <div class="scroller__sizer" id="searchSizer"></div>
         </div>
+        <div class="search-more" id="searchMoreBar" hidden>
+          <button type="button" class="cp" id="searchLoadMoreBtn">加载更多结果</button>
+        </div>
       </div>
 
       <div class="view" id="viewLibrary" role="tabpanel" aria-labelledby="tabLibrary" hidden>
@@ -577,7 +602,7 @@
           <span>
             <button class="tl" id="favQueueBtn">加入队列</button>
             <button class="tl" id="favDownloadAllBtn" title="把还没下载的收藏全部存到本机">下载</button>
-            <button class="tl" id="favIngestBtn" title="把还没入库的收藏全部存到云端">入库</button>
+            <button class="tl" id="favIngestBtn" title="把还没保存的收藏全部存到共享曲库">存云端</button>
             <button class="tl g" id="favRetryBtn" hidden>重试</button>
           </span>
         </div>
@@ -630,6 +655,12 @@
       </div>
 
       <div class="view" id="viewCharts" role="tabpanel" aria-labelledby="tabCharts" hidden>
+        <div class="chart-platforms" id="chartPlatformPick" role="tablist" aria-label="榜单平台">
+          <button type="button" class="chip is-active" data-plat="all" role="tab" aria-selected="true">全部</button>
+          <button type="button" class="chip" data-plat="163" role="tab" aria-selected="false">网易云</button>
+          <button type="button" class="chip" data-plat="qq" role="tab" aria-selected="false">QQ 音乐</button>
+          <button type="button" class="chip" data-plat="kg" role="tab" aria-selected="false">酷狗</button>
+        </div>
         <div class="chartstrip" id="chartStrip" role="tablist" aria-label="排行榜"></div>
 
         <div class="sh" id="chartTools" hidden>
@@ -654,12 +685,14 @@
   </main>
 </div>
 
+<div class="pop row-menu" id="rowMenu" role="menu" hidden></div>
+
 <!-- ============ Settings ============ -->
 <div class="scrim ov" id="settingsScrim" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
   <div class="sheet sheet--fullscreen">
     <div class="sheet__head oh">
       <h2 id="settingsTitle">设置</h2>
-      <span class="gauge vr" style="margin-left:auto">VANE · V174</span>
+      <span class="gauge vr" style="margin-left:auto">VANE · V180</span>
       <button class="iconbtn ib" id="settingsClose" aria-label="Close settings">
         <svg viewBox="0 0 24 24"><use href="#i-close"/></svg>
       </button>
@@ -677,150 +710,8 @@
         </div>
       </div>
 
-      <div class="set-group" id="resolverRow">
-        <div class="gh">听歌线路</div>
-        <div class="grp">
-          <div class="si">
-            <div class="sn">
-              <div class="si__meta">
-                <span class="si__title">播放线路偏好</span>
-                <span class="si__sub">当前线路拥堵时会自动切到备选线路</span>
-              </div>
-              <button class="sbtn" id="lxTestBtn" type="button">全链路验真</button>
-            </div>
-            <div class="srcpick sg" id="resolverPick" role="group" aria-label="播放线路">
-              <button data-resolver="auto" aria-pressed="true">智能自动</button>
-              <button data-resolver="lx" aria-pressed="false">备用专线</button>
-            </div>
-            <div class="source-ha-bar" id="sourceHealthBar">
-              <span class="source-ha-summary num" id="sourceHealthSummary">正在同步全站节点健康排行…</span>
-              <button class="cp cp--sm" id="probeSourcesBtn" type="button" hidden>测速优选</button>
-            </div>
-            <p class="opt__note num lx-test-box" id="lxTestResult"></p>
-          </div>
-
-          <details class="fold fold-row" id="sourceManageFold" hidden>
-            <summary class="si fold-row__sum">
-              <div class="si__meta">
-                <span class="si__title">备用源节点健康矩阵与热替换</span>
-                <span class="si__sub">故障自动熔断降级 · 更快可用源自动晋升首选 · 支持自定义添加</span>
-              </div>
-              <svg class="fold__mark" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><use href="#i-chevron"/></svg>
-            </summary>
-            <div class="fold-row__body">
-              <div class="si si--sub">
-                <div class="source-add-grid">
-                  <input id="customSourceName" placeholder="节点名 (如 my-node)" autocomplete="off" spellcheck="false">
-                  <input id="customSourceBase" placeholder="接口基地址 https://..." autocomplete="off" spellcheck="false">
-                  <select id="customSourceStyle" class="owner-uses-select" aria-label="协议类型">
-                    <option value="path">LX Path</option>
-                    <option value="query">LX Query</option>
-                    <option value="meting">Meting API</option>
-                    <option value="gd">GD Studio</option>
-                    <option value="tunehub">TuneHub</option>
-                    <option value="ncm">NCM API</option>
-                  </select>
-                  <input id="customSourcePlatforms" placeholder="平台 wy,tx,kg" value="wy,tx,kg" autocomplete="off">
-                  <button class="cp go cp--sm" id="addCustomSourceBtn" type="button">验证并添加</button>
-                </div>
-                <div class="sfiles source-node-list" id="sourceHealthList"></div>
-              </div>
-            </div>
-          </details>
-
-          <div class="si si--inline">
-            <div class="si__meta">
-              <span class="si__title">播完自动续播</span>
-              <span class="si__sub">队列播完后自动从收藏随机续播 5 首</span>
-            </div>
-            <div class="srcpick sg sg--compact" id="driftPick" role="group" aria-label="随风漫游">
-              <button type="button" data-drift="1" aria-pressed="false">开启</button>
-              <button type="button" data-drift="0" aria-pressed="true">关闭</button>
-            </div>
-          </div>
-
-          <div class="si">
-            <div class="sn">
-              <span class="si__title">航海环境白噪音</span>
-              <span class="sn__hint" id="ambienceNote">独立合成 · 不影响锁屏</span>
-            </div>
-            <div class="srcpick sg" id="ambiencePick" role="group" aria-label="航海环境混音">
-              <button type="button" data-ambience="off" aria-pressed="true">关</button>
-              <button type="button" data-ambience="waves" aria-pressed="false">海浪</button>
-              <button type="button" data-ambience="rain" aria-pressed="false">甲板雨</button>
-              <button type="button" data-ambience="vinyl" aria-pressed="false">黑胶暖噪</button>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div class="set-group" id="storageRow">
-        <div class="gh">离线与存储</div>
-        <div class="grp">
-          <div class="si">
-            <div class="sn">
-              <span class="si__title">本机离线空间</span>
-              <span class="opt__badge num" id="offlineUsage"></span>
-            </div>
-            <div class="srcpick sg" id="quotaPick" role="group" aria-label="Offline size limit"></div>
-            <div class="set-actions">
-              <button class="cp" id="offlinePersistBtn">申请常驻</button>
-              <button class="cp" id="offlineCacheClearBtn" hidden>清空缓存</button>
-              <button class="cp" id="offlineClearBtn">清空离线</button>
-            </div>
-            <div class="sfiles" id="offlineList"></div>
-          </div>
-
-          <div class="si">
-            <div class="sn">
-              <span class="si__title">离线下载音质</span>
-              <span class="sn__hint num" id="dlQualityNote"></span>
-            </div>
-            <div class="srcpick sg" id="dlQualityPick" role="group" aria-label="Download quality"></div>
-          </div>
-
-          <details class="fold fold-row" id="autoCacheFold">
-            <summary class="si fold-row__sum">
-              <div class="si__meta">
-                <span class="si__title">自动缓存与后台离线</span>
-                <span class="si__sub">边听边存 · 自动下载收藏与队列曲目</span>
-              </div>
-              <svg class="fold__mark" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><use href="#i-chevron"/></svg>
-            </summary>
-            <div class="fold-row__body">
-              <div class="si si--sub">
-                <div class="sn">
-                  <span class="si__title">听过就留在本机</span>
-                  <span class="sn__hint" id="autoCacheNote"></span>
-                </div>
-                <div class="srcpick sg" id="autoCachePick" role="group" aria-label="Cache what was played">
-                  <button type="button" data-auto="off">关</button>
-                  <button type="button" data-auto="wifi">仅 Wi-Fi</button>
-                  <button type="button" data-auto="always">总是</button>
-                </div>
-              </div>
-
-              <div class="si si--sub">
-                <div class="sn">
-                  <span class="si__title">自动离线收藏与队列</span>
-                  <span class="sn__hint" id="autoOfflineNote"></span>
-                </div>
-                <div class="srcpick sg" id="autoOfflinePick" role="group" aria-label="Auto offline favourites">
-                  <button type="button" data-auto="off">关</button>
-                  <button type="button" data-auto="wifi">仅 Wi-Fi</button>
-                  <button type="button" data-auto="always">总是</button>
-                </div>
-                <div class="srcpick sg" id="autoOfflineQualityPick" role="group"
-                     aria-label="Auto offline quality" hidden style="margin-top:8px"></div>
-                <p class="sd opt__note" id="autoOfflineQualityNote" hidden></p>
-              </div>
-            </div>
-          </details>
-        </div>
-      </div>
-
       <div class="set-group" id="memberRow">
-        <div class="gh">云同步与高级管理</div>
+        <div class="gh">我的通行证与共享</div>
         <div class="grp">
           <div class="si">
             <div class="sn">
@@ -867,7 +758,7 @@
               </div>
 
               <div id="myRequests" hidden style="margin-top:10px">
-                <p class="gauge" style="margin:0 0 6px">我的上传申请</p>
+                <p class="gauge" style="margin:0 0 6px">我的曲库推荐</p>
                 <div class="sfiles" id="myRequestList"></div>
               </div>
             </div>
@@ -883,11 +774,149 @@
 
           <div class="si si--inline" id="memberPassRow">
             <div class="si__meta">
-              <span class="si__title">3D 全息航海铭牌</span>
-              <span class="si__sub">XPBD 物理摆动 · 站长与成员专属全息通行证</span>
+              <span class="si__title">3D 全息铭牌</span>
+              <span class="si__sub">物理垂摆挂绳 · 站长与成员专属通行证</span>
             </div>
             <button type="button" class="cp go" id="memberPassBtn">打开铭牌</button>
           </div>
+        </div>
+      </div>
+
+      <div class="set-group" id="resolverRow">
+        <div class="gh">播放与常用设置</div>
+        <div class="grp">
+          <div class="si">
+            <div class="sn">
+              <div class="si__meta">
+                <span class="si__title">播放线路偏好</span>
+                <span class="si__sub">当前线路拥堵时会自动切到备选线路</span>
+              </div>
+              <button class="sbtn" id="lxTestBtn" type="button">一键测速验真</button>
+            </div>
+            <div class="srcpick sg" id="resolverPick" role="group" aria-label="播放线路">
+              <button data-resolver="auto" aria-pressed="true">智能自动</button>
+              <button data-resolver="lx" aria-pressed="false">备用专线</button>
+            </div>
+            <div class="source-ha-bar" id="sourceHealthBar">
+              <span class="source-ha-summary num" id="sourceHealthSummary">正在同步全站节点健康排行…</span>
+              <button class="cp cp--sm" id="probeSourcesBtn" type="button" hidden>测速优选</button>
+            </div>
+            <p class="opt__note num lx-test-box" id="lxTestResult"></p>
+          </div>
+
+          <details class="fold fold-row" id="sourceManageFold" hidden>
+            <summary class="si fold-row__sum">
+              <div class="si__meta">
+                <span class="si__title">备用源节点健康矩阵与热替换</span>
+                <span class="si__sub">故障自动熔断降级 · 更快可用源自动晋升首选 · 支持自定义添加</span>
+              </div>
+              <svg class="fold__mark" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><use href="#i-chevron"/></svg>
+            </summary>
+            <div class="fold-row__body">
+              <div class="si si--sub">
+                <div class="source-add-grid">
+                  <input id="customSourceName" placeholder="节点名 (如 my-node)" autocomplete="off" spellcheck="false">
+                  <input id="customSourceBase" placeholder="接口基地址 https://..." autocomplete="off" spellcheck="false">
+                  <select id="customSourceStyle" class="owner-uses-select" aria-label="协议类型">
+                    <option value="path">LX Path</option>
+                    <option value="query">LX Query</option>
+                    <option value="meting">Meting API</option>
+                    <option value="gd">GD Studio</option>
+                    <option value="tunehub">TuneHub</option>
+                    <option value="ncm">NCM API</option>
+                  </select>
+                  <input id="customSourcePlatforms" placeholder="平台 wy,tx,kg" value="wy,tx,kg" autocomplete="off">
+                  <button class="cp go cp--sm" id="addCustomSourceBtn" type="button">验证并添加</button>
+                </div>
+                <div class="sfiles source-node-list" id="sourceHealthList"></div>
+              </div>
+            </div>
+          </details>
+
+          <div class="si si--inline">
+            <div class="si__meta">
+              <span class="si__title">播完自动续播</span>
+              <span class="si__sub">队列播完后自动从收藏随机续播 5 首</span>
+            </div>
+            <div class="srcpick sg sg--compact" id="driftPick" role="group" aria-label="播完自动续播">
+              <button type="button" data-drift="1" aria-pressed="false">开启</button>
+              <button type="button" data-drift="0" aria-pressed="true">关闭</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="set-group" id="storageRow">
+        <div class="gh">离线与存储</div>
+        <div class="grp">
+          <div class="si">
+            <div class="sn">
+              <span class="si__title">本机已离线歌曲</span>
+              <span class="opt__badge num" id="offlineUsage"></span>
+            </div>
+            <div class="set-actions">
+              <button class="cp" id="offlineClearBtn">清空离线</button>
+            </div>
+            <div class="sfiles" id="offlineList"></div>
+          </div>
+
+          <div class="si">
+            <div class="sn">
+              <span class="si__title">离线下载音质</span>
+              <span class="sn__hint num" id="dlQualityNote"></span>
+            </div>
+            <div class="srcpick sg" id="dlQualityPick" role="group" aria-label="Download quality"></div>
+          </div>
+
+          <details class="fold fold-row" id="autoCacheFold">
+            <summary class="si fold-row__sum">
+              <div class="si__meta">
+                <span class="si__title">空间配额与自动缓存</span>
+                <span class="si__sub">容量上限 · 申请常驻保护 · 边听边存与自动离线</span>
+              </div>
+              <svg class="fold__mark" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><use href="#i-chevron"/></svg>
+            </summary>
+            <div class="fold-row__body">
+              <div class="si si--sub">
+                <div class="sn">
+                  <span class="si__title">离线空间上限</span>
+                  <span class="sn__hint">超出后按最近最少播放自动腾出空间</span>
+                </div>
+                <div class="srcpick sg" id="quotaPick" role="group" aria-label="Offline size limit"></div>
+                <div class="set-actions">
+                  <button class="cp" id="offlinePersistBtn">申请常驻</button>
+                  <button class="cp" id="offlineCacheClearBtn" hidden>清空缓存</button>
+                </div>
+              </div>
+
+              <div class="si si--sub">
+                <div class="sn">
+                  <span class="si__title">听过就留在本机</span>
+                  <span class="sn__hint" id="autoCacheNote"></span>
+                </div>
+                <div class="srcpick sg" id="autoCachePick" role="group" aria-label="Cache what was played">
+                  <button type="button" data-auto="off">关</button>
+                  <button type="button" data-auto="wifi">仅 Wi-Fi</button>
+                  <button type="button" data-auto="always">总是</button>
+                </div>
+              </div>
+
+              <div class="si si--sub">
+                <div class="sn">
+                  <span class="si__title">自动离线收藏与队列</span>
+                  <span class="sn__hint" id="autoOfflineNote"></span>
+                </div>
+                <div class="srcpick sg" id="autoOfflinePick" role="group" aria-label="Auto offline favourites">
+                  <button type="button" data-auto="off">关</button>
+                  <button type="button" data-auto="wifi">仅 Wi-Fi</button>
+                  <button type="button" data-auto="always">总是</button>
+                </div>
+                <div class="srcpick sg" id="autoOfflineQualityPick" role="group"
+                     aria-label="Auto offline quality" hidden style="margin-top:8px"></div>
+                <p class="sd opt__note" id="autoOfflineQualityNote" hidden></p>
+              </div>
+            </div>
+          </details>
         </div>
       </div>
 
@@ -930,6 +959,30 @@
 
       <div class="set-group" id="advancedGroup">
         <div class="grp">
+          <details class="fold fold-row" id="ambienceFold">
+            <summary class="si fold-row__sum">
+              <div class="si__meta">
+                <span class="si__title">环境氛围声</span>
+                <span class="si__sub">海浪 · 甲板雨 · 黑胶暖噪 · 独立合成不影响锁屏</span>
+              </div>
+              <svg class="fold__mark" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><use href="#i-chevron"/></svg>
+            </summary>
+            <div class="fold-row__body">
+              <div class="si si--sub">
+                <div class="sn">
+                  <span class="si__title">氛围混音</span>
+                  <span class="sn__hint" id="ambienceNote">独立合成 · 不影响锁屏</span>
+                </div>
+                <div class="srcpick sg" id="ambiencePick" role="group" aria-label="环境氛围混音">
+                  <button type="button" data-ambience="off" aria-pressed="true">关</button>
+                  <button type="button" data-ambience="waves" aria-pressed="false">海浪</button>
+                  <button type="button" data-ambience="rain" aria-pressed="false">甲板雨</button>
+                  <button type="button" data-ambience="vinyl" aria-pressed="false">黑胶暖噪</button>
+                </div>
+              </div>
+            </div>
+          </details>
+
           <details class="fold fold-row" id="batchImportFold">
             <summary class="si fold-row__sum">
               <div class="si__meta">
@@ -1076,7 +1129,7 @@
 <div class="scrim" id="ingestScrim" role="dialog" aria-modal="true" aria-labelledby="ingestTitle">
   <div class="sheet">
     <div class="sheet__head">
-      <h2 id="ingestTitle">确认入库</h2>
+      <h2 id="ingestTitle">确认存到共享曲库</h2>
       <span class="gauge num" id="ingestCount" style="margin-left:auto"></span>
       <button class="iconbtn" id="ingestCancel" aria-label="取消">
         <svg viewBox="0 0 24 24"><use href="#i-close"/></svg>
@@ -1086,8 +1139,8 @@
       <p class="opt__note" style="margin:0 0 8px">
         取消勾选可跳过；点「换」切换音源版本，点「移除」从收藏删除。
       </p>
-      <p class="gauge" style="margin:0 0 6px">入库音质</p>
-      <div class="srcpick" id="ingestQualityPick" role="group" aria-label="入库音质"></div>
+      <p class="gauge" style="margin:0 0 6px">保存音质</p>
+      <div class="srcpick" id="ingestQualityPick" role="group" aria-label="保存音质"></div>
       <p class="opt__note" id="ingestQualityNote" style="margin:6px 0 8px"></p>
       <div class="libtools">
         <button class="chip chip--act" id="ingestAll">全选</button>
@@ -1095,7 +1148,7 @@
         <button class="chip chip--act" id="ingestOnlyClean">只选无标记</button>
       </div>
       <div class="ingest-review__list" id="ingestList"></div>
-      <button class="btn btn--brass" id="ingestConfirm" style="width:100%;margin-top:10px">入库</button>
+      <button class="btn btn--brass" id="ingestConfirm" style="width:100%;margin-top:10px">确认上传</button>
     </div>
   </div>
 </div>
@@ -1213,6 +1266,6 @@
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="hint" id="iosInstallHint"><span id="iosInstallHintText">点底部「分享」→「添加到主屏幕」，仅限本人设备免重登。</span><button type="button" id="iosInstallHintClose">知道了</button></div>
 
-<script type="module" src="/src/main.js?v=v179"></script>
+<script type="module" src="/src/main.js?v=v180"></script>
 </body>
 </html>

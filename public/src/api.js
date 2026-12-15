@@ -70,12 +70,12 @@ export const BYTES_PER_MIN = {
 };
 
 export const QUALITY = [
-  { level: 'auto', bft: null, name: '自动', note: '按设备推荐：移动无损，桌面母带' },
-  { level: 'standard', bft: 2, name: '轻风', note: '128 kbps · 流量最省' },
-  { level: 'exhigh', bft: 5, name: '强风', note: '320 kbps · 兼容性最好' },
-  { level: 'lossless', bft: 8, name: '大风', note: '48 kHz / 16 bit 无损' },
-  { level: 'hires', bft: 10, name: '狂风', note: '192 kHz / 24 bit 高解析' },
-  { level: 'jymaster', bft: 12, name: '飓风', note: '192 kHz / 24 bit 超清母带' },
+  { level: 'auto', bft: null, name: '智能自动', subName: '自适应', note: '手机自动省流无损 · 电脑优先至臻母带' },
+  { level: 'standard', bft: 2, name: '流畅 128K', subName: '轻风', note: '最省流量 · 弱网秒播' },
+  { level: 'exhigh', bft: 5, name: '高清 320K', subName: '强风', note: '兼容性最好 · 推荐日常使用' },
+  { level: 'lossless', bft: 8, name: '无损 FLAC', subName: '大风', note: '48 kHz / 16 bit · 细腻原声' },
+  { level: 'hires', bft: 10, name: '高解析 24bit', subName: '狂风', note: '192 kHz / 24 bit · 录音室细节' },
+  { level: 'jymaster', bft: 12, name: '至臻母带', subName: '飓风', note: '192 kHz / 24 bit · 超清母带' },
 ];
 
 const BY_LEVEL = new Map(QUALITY.map((q) => [q.level, q]));
@@ -87,7 +87,7 @@ export function forceOf(level) {
 
 export function labelOf(level) {
   const q = BY_LEVEL.get(level);
-  if (q) return `bft ${q.bft ?? '—'} · ${q.name}`;
+  if (q) return q.subName && q.bft != null ? `${q.name} · ${q.subName}` : q.name;
   const s = String(level || '').trim();
   return s ? s.toUpperCase() : '未知';
 }
@@ -295,9 +295,11 @@ function activeResolver(explicit) {
   }
 }
 
-export function search(query, source, signal, resolver) {
+export function search(query, source, signal, resolver, opts = {}) {
   const via = activeResolver(resolver) === 'lx' ? 'lx' : undefined;
-  return call('search', { q: query, source, via }, { signal }).then((b) => b.items || []);
+  const offset = Number(opts?.offset) > 0 ? String(Math.floor(Number(opts.offset))) : undefined;
+  const limit = Number(opts?.limit) > 0 && Number(opts.limit) !== 30 ? String(Math.floor(Number(opts.limit))) : undefined;
+  return call('search', { q: query, source, via, offset, limit }, { signal }).then((b) => b.items || []);
 }
 
 export function song(id, level, signal, resolver, rotate, meta) {
