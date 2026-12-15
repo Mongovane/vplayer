@@ -352,6 +352,7 @@ export class TrackList {
       const art = item.cover ? coverUrl(item.cover, 96) : '';
       if (cell.art.dataset.src !== art) {
         cell.art.dataset.src = art;
+        cell.art.dataset.retries = '0';
         if (art) {
           cell.art.classList.remove('is-empty');
           cell.thumb.classList.remove('has-art');
@@ -364,9 +365,20 @@ export class TrackList {
           cell.art.classList.add('is-empty');
           cell.thumb.classList.remove('has-art');
         }
-      } else if (art && cell.art.complete && cell.art.naturalWidth > 0) {
-        cell.art.classList.remove('is-empty');
-        cell.thumb.classList.add('has-art');
+      } else if (art && cell.art.complete) {
+        if (cell.art.naturalWidth > 0) {
+          cell.art.classList.remove('is-empty');
+          cell.thumb.classList.add('has-art');
+        } else {
+          const retries = Number(cell.art.dataset.retries || 0);
+          if (retries < 2) {
+            cell.art.dataset.retries = String(retries + 1);
+            cell.art.classList.remove('is-empty');
+            cell.thumb.classList.remove('has-art');
+            cell.art.removeAttribute('src');
+            cell.art.src = art;
+          }
+        }
       }
 
       this.#fillActions(cell, item, i);

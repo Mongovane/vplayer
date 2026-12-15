@@ -1,3 +1,16 @@
+# v181 · 根治收藏/云端封面丢失（同步覆盖与 D1 自动补齐）& 榜单平台按钮居中修复
+
+1. **彻底修复收藏/云端/切歌封面不显示问题（`public/src/main.js`、`public/src/list.js`、`functions/api/_members.js`、`functions/api/[[path]].js`）**：
+   - **修复 `flushFav()` 覆写清空本地封面**：服务端返回空 `cover: ''` 收藏条目时，合并本地队列（`tracks`）、收藏（`favorites`）、云端（`cloudTracks`）与本机（`offlineTracks`）已知封面后再写回状态，并将补齐后的封面同步持久化至 D1；同步修复 `_members.js` `patchFavorites` 的 `ON CONFLICT DO UPDATE` 逻辑，阻止空字符串覆盖 D1 已有封面。
+   - **跨列表双向封面共享（`syncCoversAcrossLists()`）**：队列（`tracks`）、收藏（`favorites`）、云端（`cloudTracks`）、本机（`offlineTracks`）、榜单（`chartTracks`）与当前曲目按 `normId` / `normKey` 双向互通已知封面，切换打开收藏/云端页立即显示封面，无需等到切歌才显现。
+   - **后端批量自动自愈空封面（`enrichMissingNeteaseCovers()`）**：访问 `/api/library`、`/api/members/favorites` 或播放缺封面的 R2 `/api/song` 时，批量通过网易云详情接口补齐 `cover` / `album` 并后台回写 D1 持久化；同步放宽 `/api/library/repair` 修复缺封面的已命名曲目。
+   - **`list.js` 断图自愈**：针对 iOS Safari 后台中止图片加载导致的 `complete && naturalWidth === 0` 态增加最多 2 次自动重试，避免永久停留在空徽章。
+2. **修复 `#viewCharts` 顶部平台切换芯片文字左偏问题（`public/styles/vane.css`）**：
+   - 为 `.panel.card .chart-platforms .chip` 显式补充 `display: inline-flex; align-items: center; justify-content: center;`，修复因继承全局 `.chip` `inline-flex` 导致 `text-align: center` 未能水平居中的问题。
+3. **版本升级至 `v181`（`public/sw.js`、`public/index.html`、`public/src/boot-ios.js`、`public/src/main.js`）**：确保已安装 iOS PWA 自动替换缓存并激活新逻辑。
+
+---
+
 # v180 · 亲友全端体验打磨：歌词悬浮播控、行菜单、分平台榜单、搜索分页与设置重排
 
 1. **音质档位与全端白话文案优化（`public/src/api.js`、`public/src/lyrics.js`、`public/index.html`、`public/src/main.js`）**：

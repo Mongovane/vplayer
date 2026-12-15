@@ -88,6 +88,16 @@ function makeDB(state) {
     if (s.startsWith('SELECT * FROM tracks WHERE id')) {
       return { first: () => state.tracks.find((t) => t.id === binds[0]) || null };
     }
+    if (s.startsWith('UPDATE tracks')) {
+      return {
+        run: async () => {
+          const id = binds[binds.length - 1];
+          const row = state.tracks.find((t) => String(t.id) === String(id));
+          if (row && !row.cover && binds[0]) row.cover = binds[0];
+          return { meta: { changes: row ? 1 : 0 } };
+        },
+      };
+    }
     if (s.startsWith('DELETE FROM tracks WHERE id')) {
       return {
         run: async () => {
@@ -2133,8 +2143,8 @@ await test("v180 regressions: custom-domain R2 relative URLs, strict cross-sourc
     globalThis.fetch = realFetchBackup;
   }
 
-  // 6. Frontend v180 stability, copy & UX contracts
-  const [indexHtml, bootJs, swJs, engineJs, mainJs, listJs, apiJs, lyricsJs, css] = await Promise.all([
+  // 6. Frontend v181 stability, cover sync, copy & UX contracts
+  const [indexHtml, bootJs, swJs, engineJs, mainJs, listJs, apiJs, lyricsJs, css, membersJs] = await Promise.all([
     readFile("public/index.html", "utf8"),
     readFile("public/src/boot-ios.js", "utf8"),
     readFile("public/sw.js", "utf8"),
@@ -2144,22 +2154,25 @@ await test("v180 regressions: custom-domain R2 relative URLs, strict cross-sourc
     readFile("public/src/api.js", "utf8"),
     readFile("public/src/lyrics.js", "utf8"),
     readFile("public/styles/vane.css", "utf8"),
+    readFile("functions/api/_members.js", "utf8"),
   ]);
-  assert.match(indexHtml, /data-app-version="v180"/);
+  assert.match(indexHtml, /data-app-version="v181"/);
   assert.match(bootJs, /hasGateUrlHint/);
-  assert.match(bootJs, /var VER = 'v180'/);
-  assert.match(swJs, /vplayer-runtime-v180/);
+  assert.match(bootJs, /var VER = 'v181'/);
+  assert.match(swJs, /vplayer-runtime-v181/);
   assert.match(swJs, /vplayer-covers-v4/);
   assert.match(engineJs, /const WANT_ANALYSER = false/);
   assert.match(engineJs, /isShortTrialClip/);
-  assert.match(mainJs, /APP_BUILD_VER = 'V180'/);
-  assert.match(mainJs, /\/sw\.js\?v=v180/);
+  assert.match(mainJs, /APP_BUILD_VER = 'V181'/);
+  assert.match(mainJs, /\/sw\.js\?v=v181/);
+  assert.match(mainJs, /syncCoversAcrossLists/);
   assert.match(mainJs, /needsPreGateWait/);
   assert.match(mainJs, /advancedSettingsFold/);
   assert.match(mainJs, /e\.isComposing/);
   assert.match(listJs, /loading = 'eager'/);
   assert.match(listJs, /cell\.art\.classList\.remove\('is-empty'\)/);
   assert.match(listJs, /action\.run\(item, index, btn\)/);
+  assert.match(listJs, /dataset\.retries/);
   assert.match(apiJs, /subName:\s*'轻风'/);
   assert.match(apiJs, /Number\(opts\?\.offset\) > 0/);
   assert.match(lyricsJs, /▶ 跳播/);
@@ -2167,8 +2180,33 @@ await test("v180 regressions: custom-domain R2 relative URLs, strict cross-sourc
   assert.match(css, /\.row__thumb\.th\.has-art \.row__art:not\(\.is-empty\)/);
   assert.match(css, /\.lyric-ctl/);
   assert.match(css, /\.pop\.row-menu/);
+  assert.match(css, /\.panel\.card \.chart-platforms \.chip\s*\{[\s\S]*justify-content:\s*center/);
+  assert.match(membersJs, /CASE WHEN excluded\.cover != '' THEN excluded\.cover ELSE member_favorites\.cover END/);
 
-  // 7. v180 hierarchy, pagination, lyric controls & terminology checks
+  // 7. v181 backend batch cover healing for /api/library
+  const origFetch = globalThis.fetch;
+  const stCov = freshState();
+  stCov.tracks = [{ id: '185809', name: '夜曲', artist: '周杰伦', album: '', cover: '', object_key: 'audio/185809.mp3', bytes: 2048, level: 'exhigh' }];
+  globalThis.fetch = async (input) => {
+    const u = String(input?.url ?? input);
+    if (u.includes('music.163.com/api/v3/song/detail')) {
+      return new Response(JSON.stringify({
+        code: 200,
+        songs: [{ id: 185809, al: { name: '十一月的萧邦', picUrl: 'http://p1.music.126.net/yeqv-cover.jpg' } }],
+      }), { status: 200 });
+    }
+    return new Response('not found', { status: 404 });
+  };
+  try {
+    const libRes = await call(stCov, 'library', { token: 'member-token' });
+    assert.equal(libRes.status, 200);
+    assert.equal(libRes.json.tracks[0].cover, 'https://p1.music.126.net/yeqv-cover.jpg');
+    assert.equal(stCov.tracks[0].cover, 'https://p1.music.126.net/yeqv-cover.jpg', 'repaired cover should persist back to D1');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+
+  // 8. v181 hierarchy, pagination, lyric controls & terminology checks
   assert.match(indexHtml, /id="lyricPrevBtn"[\s\S]*id="lyricPlayBtn"[\s\S]*id="lyricNextBtn"[\s\S]*id="lyricFavBtn"[\s\S]*id="lyricShareBtn"/);
   assert.match(indexHtml, /id="chartPlatformPick"[\s\S]*data-plat="163"[\s\S]*data-plat="qq"[\s\S]*data-plat="kg"/);
   assert.match(indexHtml, /id="searchMoreBar"[\s\S]*id="searchLoadMoreBtn"/);

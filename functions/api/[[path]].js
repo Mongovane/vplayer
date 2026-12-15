@@ -3602,6 +3602,105 @@ async function relayImage(ctx, target) {
   return out;
 }
 
+/**
+ * Batch-fill missing album covers (and empty album names) for NetEase numeric IDs
+ * via NetEase `/api/v3/song/detail` (~100 tracks per request) so legacy R2/D1 rows
+ * created without cover art heal automatically on read or playback.
+ */
+async function enrichMissingNeteaseCovers(rows, signal) {
+  if (!Array.isArray(rows) || !rows.length) return [];
+  const need = [];
+  for (const r of rows) {
+    if (!r || r.cover) continue;
+    const rawId = String(r.id || '').trim();
+    const m = /^(?:(?:163|wy)_)?(\d{4,12})$/.exec(rawId);
+    if (m) need.push({ row: r, wyId: m[1] });
+  }
+  if (!need.length) return [];
+
+  const uniqueIds = [...new Set(need.map((x) => x.wyId))].slice(0, 300);
+  const coverByWyId = new Map();
+  const albumByWyId = new Map();
+
+  const chunks = [];
+  for (let i = 0; i < uniqueIds.length; i += 100) {
+    chunks.push(uniqueIds.slice(i, i + 100));
+  }
+
+  await Promise.all(
+    chunks.map(async (chunk) => {
+      try {
+        const c = JSON.stringify(chunk.map((id) => ({ id })));
+        const ac = new AbortController();
+        const timer = setTimeout(() => ac.abort(), 2500);
+        const onAbort = () => ac.abort();
+        signal?.addEventListener?.('abort', onAbort, { once: true });
+        try {
+          const res = await fetch(`https://music.163.com/api/v3/song/detail?c=${encodeURIComponent(c)}`, {
+            headers: {
+              referer: 'https://music.163.com/',
+              'user-agent': 'Mozilla/5.0',
+              ...CN_IP_HEADERS,
+              cookie: 'os=pc; appver=8.9.70; NMTID=00O',
+            },
+            signal: ac.signal,
+          });
+          if (!res?.ok) return;
+          const data = await res.json().catch(() => null);
+          const songs = Array.isArray(data?.songs) ? data.songs : [];
+          for (const sg of songs) {
+            const url = https(sg?.al?.picUrl || sg?.album?.picUrl || '');
+            if (url) coverByWyId.set(String(sg.id), url);
+            const alb = String(sg?.al?.name || sg?.album?.name || '').trim();
+            if (alb) albumByWyId.set(String(sg.id), alb);
+          }
+        } finally {
+          clearTimeout(timer);
+          signal?.removeEventListener?.('abort', onAbort);
+        }
+      } catch {
+        /* best effort cover healing */
+      }
+    })
+  );
+
+  const repaired = [];
+  for (const { row, wyId } of need) {
+    const c = coverByWyId.get(wyId);
+    const alb = albumByWyId.get(wyId) || '';
+    if (c) {
+      row.cover = c;
+      if (!row.album && alb) row.album = alb;
+      repaired.push({ id: String(row.id), cover: c, album: alb });
+    }
+  }
+  return repaired;
+}
+
+function persistRepairedCovers(env, table, rows, memberId = '') {
+  if (!env?.DB || !Array.isArray(rows) || !rows.length) return Promise.resolve();
+  const stmts = rows.slice(0, 200).map((r) =>
+    table === 'member_favorites'
+      ? env.DB.prepare(
+          `UPDATE member_favorites
+              SET cover = CASE WHEN cover = '' THEN ? ELSE cover END,
+                  album = CASE WHEN album = '' AND ? != '' THEN ? ELSE album END
+            WHERE member_id = ? AND id = ?`
+        ).bind(r.cover, r.album || '', r.album || '', memberId, r.id)
+      : env.DB.prepare(
+          `UPDATE tracks
+              SET cover = CASE WHEN cover = '' THEN ? ELSE cover END,
+                  album = CASE WHEN album = '' AND ? != '' THEN ? ELSE album END
+            WHERE id = ?`
+        ).bind(r.cover, r.album || '', r.album || '', r.id)
+  );
+  return (async () => {
+    for (let i = 0; i < stmts.length; i += 80) {
+      await env.DB.batch(stmts.slice(i, i + 80)).catch(() => {});
+    }
+  })();
+}
+
 /* ---------------------------------- library --------------------------------- */
 
 async function libraryRoute(context, rest, origin, member) {
@@ -3635,7 +3734,12 @@ async function libraryRoute(context, rest, origin, member) {
 
   if (!head) {
     if (request.method !== 'GET') return fail('只支持 GET', 405);
-    return json({ ok: true, ...(await listTracks(env)) });
+    const lib = await listTracks(env);
+    if (lib.tracks?.some((t) => !t.cover)) {
+      const repaired = await enrichMissingNeteaseCovers(lib.tracks, request.signal);
+      if (repaired.length) waitUntil?.(persistRepairedCovers(env, 'tracks', repaired));
+    }
+    return json({ ok: true, ...lib });
   }
 
   if (head === 'audio') {
@@ -3677,7 +3781,7 @@ async function libraryRoute(context, rest, origin, member) {
            artist = CASE WHEN artist = '' THEN ? ELSE artist END,
            album = CASE WHEN album = '' THEN ? ELSE album END,
            cover = CASE WHEN cover = '' THEN ? ELSE cover END
-         WHERE id = ? AND name = ''`
+         WHERE id = ? AND (name = '' OR artist = '' OR album = '' OR cover = '')`
       ).bind(r.name, r.artist || '', r.album || '', r.cover || '', String(r.id)).run();
       if (res.meta?.changes) fixed += res.meta.changes;
     }
@@ -4435,7 +4539,20 @@ export async function onRequest(context) {
 
     if (route === 'members') {
       const res = await membersRoute(context, segments.slice(1), json, fail);
-      if (res) return res;
+      if (res) {
+        if (segments[1] === 'favorites' && (request.method === 'GET' || request.method === 'PATCH') && res.ok) {
+          const payload = await res.clone().json().catch(() => null);
+          if (payload?.favorites?.some((f) => !f.cover)) {
+            const caller = await memberFromRequest(env, request).catch(() => null);
+            const repaired = await enrichMissingNeteaseCovers(payload.favorites, request.signal);
+            if (repaired.length && caller?.id) {
+              waitUntil?.(persistRepairedCovers(env, 'member_favorites', repaired, caller.id));
+            }
+            if (repaired.length) return json(payload);
+          }
+        }
+        return res;
+      }
     }
 
     if (route === 'song') {
@@ -4452,6 +4569,10 @@ export async function onRequest(context) {
         const row = await findTrack(env, id);
         if (row) {
           waitUntil(touchTrack(env, id));
+          if (!row.cover) {
+            const repaired = await enrichMissingNeteaseCovers([row], request.signal);
+            if (repaired.length) waitUntil(persistRepairedCovers(env, 'tracks', repaired));
+          }
           return json({ ok: true, song: trackAsSong(row, origin, env) });
         }
       }

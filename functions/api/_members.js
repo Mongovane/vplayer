@@ -463,8 +463,11 @@ export async function patchFavorites(env, memberId, { add = [], remove = [], rem
         `INSERT INTO member_favorites (member_id, id, name, artist, album, cover, source, added_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(member_id, id) DO UPDATE SET
-           name = excluded.name, artist = excluded.artist,
-           album = excluded.album, cover = excluded.cover, source = excluded.source`
+           name = CASE WHEN excluded.name != '' THEN excluded.name ELSE member_favorites.name END,
+           artist = CASE WHEN excluded.artist != '' THEN excluded.artist ELSE member_favorites.artist END,
+           album = CASE WHEN excluded.album != '' THEN excluded.album ELSE member_favorites.album END,
+           cover = CASE WHEN excluded.cover != '' THEN excluded.cover ELSE member_favorites.cover END,
+           source = CASE WHEN excluded.source != '' THEN excluded.source ELSE member_favorites.source END`
       ).bind(
         memberId, String(f.id), f.name || '', f.artist || '',
         f.album || '', f.cover || '', f.source || '', ts

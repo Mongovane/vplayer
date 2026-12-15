@@ -8627,14 +8627,20 @@ html[data-pass-skin="true"] .stage-lanyard__tip-close {
 
 .panel.card .chart-platforms .chip {
   flex: 1 1 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-height: 29px;
   padding: 4px 6px;
   border-radius: 8px;
   border: 0;
   background: transparent;
   color: var(--gust);
+  font-family: inherit;
   font-size: 12px;
   font-weight: 500;
+  letter-spacing: 0.02em;
+  text-transform: none;
   text-align: center;
   cursor: pointer;
   transition: background var(--dur-fast) ease, color var(--dur-fast) ease;

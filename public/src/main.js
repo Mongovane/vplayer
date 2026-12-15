@@ -580,11 +580,15 @@ function showView(name, { locate = true } = {}) {
   el.panel.dataset.view = name;
   syncRailCurrent();
   if (name === 'queue') {
+    syncCoversAcrossLists({ render: false });
     queueList.render(true);
     if (locate) locateCurrentInQueue('auto');
   }
   if (name === 'search') searchList.render(true);
-  if (name === 'library') showLibrarySection();
+  if (name === 'library') {
+    syncCoversAcrossLists({ render: false });
+    showLibrarySection();
+  }
   if (name === 'charts') {
     // Fetched on first visit, not at boot: charts cost an upstream call and
     // most sessions never open this panel.
@@ -1219,6 +1223,7 @@ async function refreshOfflineIds() {
     offlineList.render(true);
     cloudList.render(true);
   }
+  syncCoversAcrossLists({ render: true });
   el.offlineCount.textContent = rows.length ? String(rows.length) : '';
   if (changed) showLibrarySection();
   return rows;
@@ -2320,7 +2325,9 @@ store.on('favorites', () => {
   }
 
   for (const [id, f] of next) {
-    if (favSnapshot.has(id)) continue;
+    const prev = favSnapshot.get(id);
+    const gainedMeta = Boolean(prev && ((!prev.cover && f.cover) || (!prev.album && f.album)));
+    if (prev && !gainedMeta) continue;
     delete favQueue.remove[id];
     const { name, artist, album, cover, source } = f;
     favQueue.add[id] = { id, name, artist, album, cover, source };
@@ -2341,6 +2348,99 @@ store.on('favorites', () => {
 
 let favFlushTimer = 0;
 let favFlushing = false;
+const repairedFavCoverIds = new Set();
+
+function buildCoverPools(extra = []) {
+  const s = store.get();
+  const byId = new Map();
+  const byKey = new Map();
+  const record = (t) => {
+    if (!t?.cover) return;
+    const nid = normId(t.id);
+    if (nid && !byId.has(nid)) byId.set(nid, t);
+    const nk = normKey(t);
+    if (nk && !byKey.has(nk)) byKey.set(nk, t);
+  };
+  for (const list of [
+    extra,
+    [currentPlayingTrack()],
+    s.tracks,
+    s.favorites,
+    cloudTracks,
+    s.offlineTracks,
+    chartTracks,
+  ]) {
+    if (Array.isArray(list)) list.forEach(record);
+  }
+  return { byId, byKey };
+}
+
+function enrichTrackFromPools(item, { byId, byKey }) {
+  if (!item) return { item, changed: false };
+  const nid = normId(item.id);
+  const nk = normKey(item);
+  const hit = (nid && byId.get(nid)) || (nk && byKey.get(nk)) || null;
+  if (!hit) return { item, changed: false };
+  const nextCover = item.cover || hit.cover || '';
+  const nextAlbum = item.album || hit.album || '';
+  const nextArtist = item.artist || hit.artist || '';
+  const nextName = item.name || hit.name || '';
+  if (
+    nextCover === (item.cover || '') &&
+    nextAlbum === (item.album || '') &&
+    nextArtist === (item.artist || '') &&
+    nextName === (item.name || '')
+  ) {
+    return { item, changed: false };
+  }
+  return {
+    item: {
+      ...item,
+      ...(nextCover ? { cover: nextCover } : {}),
+      ...(nextAlbum ? { album: nextAlbum } : {}),
+      ...(nextArtist ? { artist: nextArtist } : {}),
+      ...(nextName ? { name: nextName } : {}),
+    },
+    changed: true,
+  };
+}
+
+function syncCoversAcrossLists({ extra = [], render = true } = {}) {
+  const pools = buildCoverPools(extra);
+  if (!pools.byId.size && !pools.byKey.size) return false;
+  const cur = store.get();
+  const mapList = (list) => {
+    if (!Array.isArray(list) || !list.length) return null;
+    let dirty = false;
+    const out = list.map((row) => {
+      const res = enrichTrackFromPools(row, pools);
+      if (res.changed) dirty = true;
+      return res.item;
+    });
+    return dirty ? out : null;
+  };
+  const nextTracks = mapList(cur.tracks);
+  const nextFavs = mapList(cur.favorites);
+  const nextCur = cur.track ? enrichTrackFromPools(cur.track, pools) : { changed: false };
+  const nextOffline = mapList(cur.offlineTracks);
+  const nextCloud = mapList(cloudTracks);
+
+  if (nextCloud) cloudTracks = nextCloud;
+  const patch = {
+    ...(nextTracks ? { tracks: nextTracks } : {}),
+    ...(nextFavs ? { favorites: nextFavs } : {}),
+    ...(nextCur.changed ? { track: nextCur.item } : {}),
+    ...(nextOffline ? { offlineTracks: nextOffline } : {}),
+  };
+  if (Object.keys(patch).length) store.set(patch);
+  if (render) {
+    if (nextTracks) queueList.render(true);
+    if (nextFavs) favList.render(true);
+    if (nextCloud) cloudList.render(true);
+    if (nextOffline) offlineList.render(true);
+  }
+  return Boolean(Object.keys(patch).length || nextCloud);
+}
 
 function scheduleFavFlush(delay = FAV_FLUSH_MS) {
   if (!api.memberToken()) return;
@@ -2380,8 +2480,8 @@ async function flushFav({ quiet = true } = {}) {
     });
     saveFavQueue();
 
-    // Filter out any track the user deleted locally (preventing zombie resurrection)
-    // and deduplicate by normalized song key.
+    const curFavs = store.get().favorites;
+    const coverPools = buildCoverPools();
     const seenKeys = new Set();
     const merged = [];
     for (const f of cloud) {
@@ -2395,7 +2495,14 @@ async function flushFav({ quiet = true } = {}) {
       const fk = normKey(f) || fid;
       if (fk && seenKeys.has(fk)) continue;
       if (fk) seenKeys.add(fk);
-      merged.push(f);
+      const rawCloudCover = f.cover || '';
+      const { item: enriched } = enrichTrackFromPools(f, coverPools);
+      merged.push(enriched);
+      if (!rawCloudCover && enriched.cover && fid && !repairedFavCoverIds.has(fid)) {
+        repairedFavCoverIds.add(fid);
+        const { name, artist, album, cover, source } = enriched;
+        favQueue.add[String(enriched.id || fid)] = { id: enriched.id || fid, name, artist, album, cover, source };
+      }
     }
     const have = new Set(merged.map((f) => normId(f.id) || String(f.id)));
     for (const f of Object.values(favQueue.add)) {
@@ -2403,7 +2510,6 @@ async function flushFav({ quiet = true } = {}) {
       if (!have.has(fid)) merged.unshift(f);
     }
 
-    const curFavs = store.get().favorites;
     if (!sameTrackSnapshotList(curFavs, merged)) {
       adoptingFavs = true;
       store.set({ favorites: merged });
@@ -2411,8 +2517,9 @@ async function flushFav({ quiet = true } = {}) {
       favList.render(true);
       paintFavourites();
     }
+    syncCoversAcrossLists({ render: true });
     markSynced();
-    if (favQueueSize()) scheduleFavFlush(200);
+    if (favQueueSize()) scheduleFavFlush(1500);
     return merged;
   } catch (err) {
     // Put it back, newest wins on conflict, and try again later.
@@ -2731,17 +2838,13 @@ function adoptCloudLibrary(lib) {
       created_at: t.created_at,
     };
   });
-  const cloudById = new Map(cloudTracks.map((t) => [normId(t.id), t]));
+  const pools = buildCoverPools(cloudTracks);
   const fillMissingCover = (list) => {
     let dirty = false;
     const out = (list || []).map((item) => {
-      if (item?.cover) return item;
-      const hit = cloudById.get(normId(item?.id));
-      if (hit?.cover) {
-        dirty = true;
-        return { ...item, cover: hit.cover };
-      }
-      return item;
+      const res = enrichTrackFromPools(item, pools);
+      if (res.changed) dirty = true;
+      return res.item;
     });
     return dirty ? out : null;
   };
@@ -2749,10 +2852,10 @@ function adoptCloudLibrary(lib) {
   const cur = store.get();
   const nextTracks = fillMissingCover(cur.tracks);
   const nextFavs = fillMissingCover(cur.favorites);
-  const nextCurTrack =
-    cur.track && !cur.track.cover && cloudById.get(normId(cur.track.id))?.cover
-      ? { ...cur.track, cover: cloudById.get(normId(cur.track.id)).cover }
-      : null;
+  const nextCurRes = cur.track ? enrichTrackFromPools(cur.track, pools) : { changed: false };
+  const nextCurTrack = nextCurRes.changed ? nextCurRes.item : null;
+  const nextCloud = fillMissingCover(cloudTracks);
+  if (nextCloud) cloudTracks = nextCloud;
   if (!cur.libraryAvailable || !sameStringSet(cur.libraryIds, nextLibraryIds) || nextTracks || nextFavs || nextCurTrack) {
     store.set({
       libraryAvailable: true,
@@ -3138,7 +3241,8 @@ function applyBuiltInChart() {
   const strip = $('chartStrip');
   strip.textContent = '';
   strip.hidden = true;
-  chartTracks = FALLBACK_CHART_TRACKS;
+  const pools = buildCoverPools();
+  chartTracks = FALLBACK_CHART_TRACKS.map((t) => enrichTrackFromPools(t, pools).item);
   chartName = '本周热播';
   $('chartEmpty').hidden = true;
   $('chartScroller').hidden = false;
@@ -3146,6 +3250,7 @@ function applyBuiltInChart() {
   $('chartTools').hidden = false;
   el.chartTitleLabel.textContent = '本周热播';
   if (el.chartPlatformPick) el.chartPlatformPick.hidden = true;
+  syncCoversAcrossLists({ extra: chartTracks, render: false });
   chartList.render(true);
 }
 
@@ -3238,8 +3343,10 @@ async function selectChart(id, name, { force = false } = {}) {
     // a symptom is how this became permanent.
     if (data.tracks.length) chartCache.set(String(id), data);
 
-    chartTracks = data.tracks;
+    const pools = buildCoverPools();
+    chartTracks = data.tracks.map((t) => enrichTrackFromPools(t, pools).item);
     chartName = data.name || chartName;
+    syncCoversAcrossLists({ extra: chartTracks, render: false });
     if (!chartTracks.length) {
       // Reachable now only when the upstream really does return a chart with
       // no tracks: the Function answers 502 for every failure that used to
@@ -4039,6 +4146,7 @@ function hydrateSessionSync() {
   queueList.render(true);
   paintContext();
   paintReadout();
+  syncCoversAcrossLists({ render: true });
   return {
     status: 'session',
     saved,
@@ -8224,24 +8332,7 @@ function bindStore() {
   store.on(['track'], () => {
     const t = store.get().track;
     if (!t) return;
-    const favs = store.get().favorites;
-    const at = favs.findIndex((f) => String(f.id) === String(t.id));
-    if (at < 0) return;
-
-    const before = favs[at];
-    const after = {
-      ...before,
-      name: t.name || before.name,
-      artist: t.artist || before.artist,
-      album: t.album || before.album,
-      cover: t.cover || before.cover,
-    };
-    if (['name', 'artist', 'album', 'cover'].every((k) => after[k] === before[k])) return;
-
-    const next = [...favs];
-    next[at] = after;
-    store.set({ favorites: next });
-    favList.render(true);
+    syncCoversAcrossLists({ extra: [t], render: true });
   });
   store.on(['tracks', 'index', 'upNext', 'playlistName'], () => {
     if (sessionReady) saveSession();
@@ -8418,7 +8509,7 @@ async function boot() {
   // draws the real active track + cover rather than "Nothing on the air".
   setMainStageMode(mainStageMode);
 
-  const APP_BUILD_VER = 'V180';
+  const APP_BUILD_VER = 'V181';
   const verBadgeEarly = document.querySelector('#settingsScrim .vr');
   if (verBadgeEarly) {
     verBadgeEarly.textContent = `VANE · ${APP_BUILD_VER}`;
@@ -8646,7 +8737,7 @@ async function boot() {
       if (ctrlUrl.includes(`v=${APP_BUILD_VER.toLowerCase()}`)) return;
       markUpdateReady();
     });
-    navigator.serviceWorker.register('/sw.js?v=v180', { updateViaCache: 'none' }).then((reg) => {
+    navigator.serviceWorker.register('/sw.js?v=v181', { updateViaCache: 'none' }).then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
   }
