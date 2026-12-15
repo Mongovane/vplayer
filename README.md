@@ -1,4 +1,4 @@
-# VPlayer (`v181`)
+# VPlayer (`v182`)
 
 一个基于 Cloudflare Pages + Workers + D1 + R2 的沉浸式风向标（Vane）& 3D 物理挂绳铭牌 PWA 音乐播放器，从 [CPlayer](https://github.com/ChKSz/CPlayer) 重构演进而来。
 
@@ -37,7 +37,8 @@
   - **两框入场门禁**：`#loginGate` 默认仅呈现「邀请码」与「怎么称呼你」两项常用输入 +「立即进入」大按钮；重入口令与 `REC-` 找回说明折叠进 `#gateMoreFold`（校验需口令时自动展开），微信/QQ 内置浏览器自动给出精简外跳提示。
   - **动态 PWA 凭证接力（`/api/manifest` + `boot-ios.js`）**：登录后 `<link rel="manifest" id="appManifest">` 切换至 `/api/manifest?token=...`（`Cache-Control: private, no-store`），并在 iOS「添加到主屏幕」引导开启期间同步接力参数，桌面图标冷启首帧前写入 `vane.memberToken` 并立即清洗 URL。
   - **主舞台徽章与报错白话化**：主界面芯片与 3D 铭牌状态统一将内部源标识转译为「高清 · 在线专线 / 共享曲库 / 已离线」等直观文案，网络波动报错精简为「这首歌当前线路有点堵（点这里换线试试）」；节点池明细、延迟与 `全链路验真` 仅对站长及单人模式开放。
-- **Service Worker 零阻塞热更新（`public/sw.js` `vplayer-runtime-v181`）**：对已缓存导航 HTML（规范化为 `'/'` 且清除 `.redirected` 标志，适配 Cloudflare Pages Pretty URLs 对 `/index.html` 的 308 跳转，防止浏览器拦截 `ERR_FAILED`）与当前构建版本静态模块（CSS/JS）采用缓存优先 + 后台校验（SWR），大幅缩短从后台关闭再重开的加载时间；移除 `controllerchange` 启动期自动整页 `location.reload()` 劫持，改为设置页版本徽章就绪提示或下次冷启动自动生效。封面缓存（`vplayer-covers-v4`）仅在响应为有效位图时落盘，列表（`list.js`）采用 `opacity` 渐显加载并在云端同步时自动回填缺失封面。
+- **Service Worker 零阻塞热更新（`public/sw.js` `vplayer-runtime-v182`）**：对已缓存导航 HTML（规范化为 `'/'` 且清除 `.redirected` 标志，适配 Cloudflare Pages Pretty URLs 对 `/index.html` 的 308 跳转，防止浏览器拦截 `ERR_FAILED`）与当前构建版本静态模块（CSS/JS）采用缓存优先 + 后台校验（SWR），大幅缩短从后台关闭再重开的加载时间；移除 `controllerchange` 启动期自动整页 `location.reload()` 劫持，改为设置页版本徽章就绪提示或下次冷启动自动生效。封面缓存（`vplayer-covers-v4`）仅在响应为有效位图时落盘，列表（`list.js`）采用 `opacity` 渐显加载并在云端同步时自动回填缺失封面。
+- **高帧率 3D 铭牌甩牌与质感入场页（`v182`）**：采用静态卡面缓存（`getPassBaseCanvas()`）、`O(1)` 挂绳曲线采样、620ms 甩牌保护窗与防抖 `scheduleSaveSession()` 保证移动端 PWA 甩牌 60/120fps 跟手顺滑；进站页采用磨砂声场玻璃与风向标唱片同心徽章（无塑料挂牌部件），设置折叠行与全屏歌词白边同步打磨优化。
 - **IndexedDB 离线存储**：支持 `512M / 2G / 8G / 不限` 配额、LRU 淘汰与完整性校验，默认关闭自动全量缓存（`auto_offline_v3`）。
 
 ## 零回归研发与迭代规范（Non-Regression Engineering Specification）

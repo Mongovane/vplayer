@@ -2143,8 +2143,8 @@ await test("v180 regressions: custom-domain R2 relative URLs, strict cross-sourc
     globalThis.fetch = realFetchBackup;
   }
 
-  // 6. Frontend v181 stability, cover sync, copy & UX contracts
-  const [indexHtml, bootJs, swJs, engineJs, mainJs, listJs, apiJs, lyricsJs, css, membersJs] = await Promise.all([
+  // 6. Frontend v182 stability, cover sync, fling smoothness, lyrics & gate UX contracts
+  const [indexHtml, bootJs, swJs, engineJs, mainJs, listJs, apiJs, lyricsJs, lanyardJs, css, membersJs] = await Promise.all([
     readFile("public/index.html", "utf8"),
     readFile("public/src/boot-ios.js", "utf8"),
     readFile("public/sw.js", "utf8"),
@@ -2153,22 +2153,30 @@ await test("v180 regressions: custom-domain R2 relative URLs, strict cross-sourc
     readFile("public/src/list.js", "utf8"),
     readFile("public/src/api.js", "utf8"),
     readFile("public/src/lyrics.js", "utf8"),
+    readFile("public/src/lanyard.js", "utf8"),
     readFile("public/styles/vane.css", "utf8"),
     readFile("functions/api/_members.js", "utf8"),
   ]);
-  assert.match(indexHtml, /data-app-version="v181"/);
+  assert.match(indexHtml, /data-app-version="v182"/);
   assert.match(bootJs, /hasGateUrlHint/);
-  assert.match(bootJs, /var VER = 'v181'/);
-  assert.match(swJs, /vplayer-runtime-v181/);
+  assert.match(bootJs, /var VER = 'v182'/);
+  assert.match(swJs, /vplayer-runtime-v182/);
   assert.match(swJs, /vplayer-covers-v4/);
   assert.match(engineJs, /const WANT_ANALYSER = false/);
   assert.match(engineJs, /isShortTrialClip/);
-  assert.match(mainJs, /APP_BUILD_VER = 'V181'/);
-  assert.match(mainJs, /\/sw\.js\?v=v181/);
+  assert.match(mainJs, /APP_BUILD_VER = 'V182'/);
+  assert.match(mainJs, /\/sw\.js\?v=v182/);
   assert.match(mainJs, /syncCoversAcrossLists/);
+  assert.match(mainJs, /scheduleSaveSession/);
   assert.match(mainJs, /needsPreGateWait/);
   assert.match(mainJs, /advancedSettingsFold/);
   assert.match(mainJs, /e\.isComposing/);
+  assert.match(lanyardJs, /getPassBaseCanvas/);
+  assert.match(lanyardJs, /buildCardMetaSignature/);
+  assert.match(lanyardJs, /flingBoostUntil = Date\.now\(\) \+ 620/);
+  assert.match(lanyardJs, /STRAP_SEGMENTS = 44/);
+  assert.match(lanyardJs, /MAX_SUBSTEPS = 10/);
+  assert.match(lanyardJs, /pendingImgTimer/);
   assert.match(listJs, /loading = 'eager'/);
   assert.match(listJs, /cell\.art\.classList\.remove\('is-empty'\)/);
   assert.match(listJs, /action\.run\(item, index, btn\)/);
@@ -2181,6 +2189,12 @@ await test("v180 regressions: custom-domain R2 relative URLs, strict cross-sourc
   assert.match(css, /\.lyric-ctl/);
   assert.match(css, /\.pop\.row-menu/);
   assert.match(css, /\.panel\.card \.chart-platforms \.chip\s*\{[\s\S]*justify-content:\s*center/);
+  assert.ok(!/text-shadow:[^;]*rgba\(255,\s*255,\s*255/.test(css), "full-screen lyric seek targets must never draw white text-shadow halos");
+  assert.match(css, /html\[data-pass-skin="true"\] #lyricOverlay \.lyrics p\.lyric\.is-seek-target[\s\S]*text-shadow:\s*none !important/);
+  assert.match(css, /html\[data-pass-skin="true"\] #settingsScrim details\.fold-row\[open\]/);
+  assert.match(css, /#settingsScrim #dlQualityPick/);
+  assert.match(css, /#settingsScrim \.sfile\s*\{[\s\S]*display:\s*flex/);
+  assert.match(css, /\.gate__turntable/);
   assert.match(membersJs, /CASE WHEN excluded\.cover != '' THEN excluded\.cover ELSE member_favorites\.cover END/);
 
   // 7. v181 backend batch cover healing for /api/library
@@ -2206,13 +2220,15 @@ await test("v180 regressions: custom-domain R2 relative URLs, strict cross-sourc
     globalThis.fetch = origFetch;
   }
 
-  // 8. v181 hierarchy, pagination, lyric controls & terminology checks
+  // 8. v182 hierarchy, non-plastic login gate, lyric controls & terminology checks
   assert.match(indexHtml, /id="lyricPrevBtn"[\s\S]*id="lyricPlayBtn"[\s\S]*id="lyricNextBtn"[\s\S]*id="lyricFavBtn"[\s\S]*id="lyricShareBtn"/);
   assert.match(indexHtml, /id="chartPlatformPick"[\s\S]*data-plat="163"[\s\S]*data-plat="qq"[\s\S]*data-plat="kg"/);
   assert.match(indexHtml, /id="searchMoreBar"[\s\S]*id="searchLoadMoreBtn"/);
   assert.match(indexHtml, /id="rowMenu"/);
   assert.match(indexHtml, /id="lanyardGestureTip"[\s\S]*id="lanyardGestureTipClose"/);
   assert.match(indexHtml, /id="ambienceFold"/);
+  assert.match(indexHtml, /class="gate__turntable"[\s\S]*use href="#i-vane"/);
+  assert.ok(!/gate__strap|gate__clamp|gate__slot|gate__barcode/.test(indexHtml), "#loginGate must not use plastic hanging badge/strap/barcode markup");
   assert.ok(!/<details\b[^>]*\bopen\b/i.test(indexHtml), "no <details> should carry open attribute");
   const posInstall = indexHtml.indexOf('id="installRow"');
   const posMember = indexHtml.indexOf('id="memberRow"');

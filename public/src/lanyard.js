@@ -26,11 +26,11 @@ const THICKNESS = 0.018;
 const BEVEL = 0.007;
 const JOINTS = 4;
 const NODE_WEIGHT = 1 / 0.05;
-const MAX_STEP = 1 / 960;
+const MAX_STEP = 1 / 480;
 // A slow frame has a larger dt, which used to mean more substeps, which made
 // the next frame slower still. Capping the count trades a little rigidity on a
 // bad frame for not spiralling.
-const MAX_SUBSTEPS = 20;
+const MAX_SUBSTEPS = 10;
 // Seconds of no touch before the idle breeze fades out and the loop is allowed
 // to go to sleep. Without this the sway kept a full 60fps redraw running for as
 // long as the page was open.
@@ -40,7 +40,7 @@ const ITERATIONS = 2;
 const FOV = 24;
 const STRAP_WIDTH = 0.36;
 const RING_RADIUS = 0.095;
-const FACE_WIDTH = 720;
+const FACE_WIDTH = 560;
 const FLIP_SPIN = 9;
 
 /**
@@ -919,11 +919,62 @@ const fitCardText = (ctx, text, maxWidth) => {
   return best;
 };
 
+const passBaseLayerCache = {
+  front: { key: '', canvas: null },
+  back: { key: '', canvas: null },
+};
+
+const getPassBaseCanvas = (side, key, width, height, targetCanvas, drawStatic) => {
+  const docRef = targetCanvas?.ownerDocument || (typeof document !== 'undefined' ? document : null);
+  if (!docRef?.createElement) return null;
+  const entry = passBaseLayerCache[side];
+  if (entry.canvas && entry.key === key) return entry.canvas;
+  const cv = entry.canvas || docRef.createElement('canvas');
+  if (cv.width !== width) cv.width = width;
+  if (cv.height !== height) cv.height = height;
+  const bctx = cv.getContext?.('2d');
+  if (!bctx) return null;
+  bctx.save();
+  bctx.clearRect(0, 0, width, height);
+  drawStatic(bctx);
+  bctx.restore();
+  entry.key = key;
+  entry.canvas = cv;
+  return cv;
+};
+
+const buildCardMetaSignature = (meta) => {
+  if (!meta) return '';
+  const tags = Array.isArray(meta.tags) ? meta.tags.join(',') : '';
+  const lines = Array.isArray(meta.lyricsLines) ? meta.lyricsLines.join('\u0001') : '';
+  return [
+    meta.themeId || meta.characterId || '',
+    meta.themeColor || '',
+    meta.accentColor || '',
+    meta.role || '',
+    meta.badge || '',
+    meta.title || '',
+    meta.artist || '',
+    meta.lyric || '',
+    meta.tlyric || '',
+    meta.tagPill || '',
+    meta.headerLeft || '',
+    meta.serialLine || '',
+    meta.footerTag || '',
+    meta.watermark || '',
+    meta.statusLine || '',
+    meta.strapWord || '',
+    Math.round((Number(meta.progress) || 0) * 40),
+    tags,
+    lines,
+  ].join('|');
+};
+
 export function paintVPlayerPassCard(canvas, side, meta = {}, coverImage = null, finishKey = 'glossy', options = {}) {
   const ctx = canvas?.getContext?.('2d');
   if (!ctx) return;
-  const w = canvas.width || 720;
-  const h = canvas.height || 1012;
+  const w = canvas.width || FACE_WIDTH;
+  const h = canvas.height || Math.round((FACE_WIDTH * 2.25) / 1.6);
   const cutoutSlot = Boolean(options?.cutoutSlot);
   ctx.save();
   ctx.clearRect(0, 0, w, h);
@@ -938,74 +989,79 @@ export function paintVPlayerPassCard(canvas, side, meta = {}, coverImage = null,
   const progress = clamp(Number(meta.progress) || 0, 0, 1);
 
   if (side === 'front') {
-    // 1. Crisp Laminated White Paper PVC Surface (crispFront=true)
-    const bgGrad = ctx.createLinearGradient(0, 0, w, h);
-    if (darkFront) {
-      bgGrad.addColorStop(0, '#171b24');
-      bgGrad.addColorStop(0.5, '#10131b');
-      bgGrad.addColorStop(1, '#0a0d13');
-    } else {
-      bgGrad.addColorStop(0, '#ffffff');
-      bgGrad.addColorStop(0.55, '#fdfbfc');
-      bgGrad.addColorStop(1, themePreset.paperColor || '#f7f1f3');
-    }
-    ctx.fillStyle = bgGrad;
-    ctx.fillRect(0, 0, w, h);
-
-    if (!darkFront) {
-      // Subtle pearlescent diagonal studio streaks echoing doubao-front PVC finish
-      const streak = ctx.createLinearGradient(w * 0.42, 0, w, h * 0.56);
-      streak.addColorStop(0, 'rgba(255, 255, 255, 0)');
-      streak.addColorStop(0.42, rgbaFromHex(brandColor, 0.045));
-      streak.addColorStop(0.55, 'rgba(255, 255, 255, 0.48)');
-      streak.addColorStop(0.72, rgbaFromHex(accentColor, 0.04));
-      streak.addColorStop(1, 'rgba(255, 255, 255, 0)');
-      ctx.fillStyle = streak;
-      ctx.fillRect(0, 0, w, h);
-    }
-
-    // Subtle technical grid pattern on front card
-    ctx.strokeStyle = darkFront ? 'rgba(255, 255, 255, 0.035)' : rgbaFromHex(brandColor, 0.055);
-    ctx.lineWidth = 1;
-    const step = Math.round(w / 12);
-    for (let x = step; x < w; x += step) {
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, h);
-      ctx.stroke();
-    }
-    for (let y = step; y < h; y += step) {
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(w, y);
-      ctx.stroke();
-    }
-
-    // Soft ambient aura behind circular portal
     const cx = w * 0.5;
     const cy = h * 0.34;
     const portalR = w * 0.245;
-    const aura = ctx.createRadialGradient(cx, cy, portalR * 0.15, cx, cy, portalR * 1.55);
-    aura.addColorStop(0, darkFront ? 'rgba(216, 162, 74, 0.22)' : rgbaFromHex(brandColor, 0.22));
-    aura.addColorStop(1, rgbaFromHex(brandColor, 0));
-    ctx.fillStyle = aura;
-    ctx.fillRect(0, 0, w, h);
+    const baseKey = `${w}|${h}|${themeKey}|${brandColor}|${accentColor}|${darkFront ? 1 : 0}|${cutoutSlot ? 1 : 0}`;
+    const drawFrontBase = (bctx) => {
+      // 1. Crisp Laminated White Paper PVC Surface (crispFront=true)
+      const bgGrad = bctx.createLinearGradient(0, 0, w, h);
+      if (darkFront) {
+        bgGrad.addColorStop(0, '#171b24');
+        bgGrad.addColorStop(0.5, '#10131b');
+        bgGrad.addColorStop(1, '#0a0d13');
+      } else {
+        bgGrad.addColorStop(0, '#ffffff');
+        bgGrad.addColorStop(0.55, '#fdfbfc');
+        bgGrad.addColorStop(1, themePreset.paperColor || '#f7f1f3');
+      }
+      bctx.fillStyle = bgGrad;
+      bctx.fillRect(0, 0, w, h);
 
-    // Top horizontal lanyard slot aligned cleanly with 3D ExtrudeGeometry slot hole
-    const slotW = w * 0.2125;
-    const slotH = h * 0.0311;
-    const slotX = (w - slotW) / 2;
-    const slotY = h * 0.0422;
-    if (!cutoutSlot) {
-      ctx.fillStyle = darkFront ? '#090b10' : '#ebe4e6';
-      roundRectPath(ctx, slotX, slotY, slotW, slotH, slotH / 2);
-      ctx.fill();
-    } else {
-      roundRectPath(ctx, slotX, slotY, slotW, slotH, slotH / 2);
-    }
-    ctx.strokeStyle = darkFront ? 'rgba(216, 162, 74, 0.45)' : rgbaFromHex(brandColor, 0.28);
-    ctx.lineWidth = Math.max(2, w * 0.004);
-    ctx.stroke();
+      if (!darkFront) {
+        const streak = bctx.createLinearGradient(w * 0.42, 0, w, h * 0.56);
+        streak.addColorStop(0, 'rgba(255, 255, 255, 0)');
+        streak.addColorStop(0.42, rgbaFromHex(brandColor, 0.045));
+        streak.addColorStop(0.55, 'rgba(255, 255, 255, 0.48)');
+        streak.addColorStop(0.72, rgbaFromHex(accentColor, 0.04));
+        streak.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        bctx.fillStyle = streak;
+        bctx.fillRect(0, 0, w, h);
+      }
+
+      // Subtle technical grid pattern on front card
+      bctx.strokeStyle = darkFront ? 'rgba(255, 255, 255, 0.035)' : rgbaFromHex(brandColor, 0.055);
+      bctx.lineWidth = 1;
+      const step = Math.round(w / 12);
+      for (let x = step; x < w; x += step) {
+        bctx.beginPath();
+        bctx.moveTo(x, 0);
+        bctx.lineTo(x, h);
+        bctx.stroke();
+      }
+      for (let y = step; y < h; y += step) {
+        bctx.beginPath();
+        bctx.moveTo(0, y);
+        bctx.lineTo(w, y);
+        bctx.stroke();
+      }
+
+      // Soft ambient aura behind circular portal
+      const aura = bctx.createRadialGradient(cx, cy, portalR * 0.15, cx, cy, portalR * 1.55);
+      aura.addColorStop(0, darkFront ? 'rgba(216, 162, 74, 0.22)' : rgbaFromHex(brandColor, 0.22));
+      aura.addColorStop(1, rgbaFromHex(brandColor, 0));
+      bctx.fillStyle = aura;
+      bctx.fillRect(0, 0, w, h);
+
+      // Top horizontal lanyard slot aligned cleanly with 3D ExtrudeGeometry slot hole
+      const slotW = w * 0.2125;
+      const slotH = h * 0.0311;
+      const slotX = (w - slotW) / 2;
+      const slotY = h * 0.0422;
+      if (!cutoutSlot) {
+        bctx.fillStyle = darkFront ? '#090b10' : '#ebe4e6';
+        roundRectPath(bctx, slotX, slotY, slotW, slotH, slotH / 2);
+        bctx.fill();
+      } else {
+        roundRectPath(bctx, slotX, slotY, slotW, slotH, slotH / 2);
+      }
+      bctx.strokeStyle = darkFront ? 'rgba(216, 162, 74, 0.45)' : rgbaFromHex(brandColor, 0.28);
+      bctx.lineWidth = Math.max(2, w * 0.004);
+      bctx.stroke();
+    };
+    const cachedFront = getPassBaseCanvas('front', baseKey, w, h, canvas, drawFrontBase);
+    if (cachedFront) ctx.drawImage(cachedFront, 0, 0);
+    else drawFrontBase(ctx);
 
     // 2. Top Header: Brand Mark Left + "MUSIC PASS ///" Right
     ctx.fillStyle = brandColor;
@@ -1229,71 +1285,77 @@ export function paintVPlayerPassCard(canvas, side, meta = {}, coverImage = null,
       bcY + bcH * 0.86
     );
   } else {
-    // BACK SIDE: Satin-finish Deep Brand Shade overlaid with Liquid Metallic Wave Ribbons
-    const bgGrad = ctx.createLinearGradient(0, 0, w * 0.6, h);
-    bgGrad.addColorStop(0, darkenHex(brandColor, 0.36));
-    bgGrad.addColorStop(0.5, darkenHex(brandColor, 0.22));
-    bgGrad.addColorStop(1, '#0c070a');
-    ctx.fillStyle = bgGrad;
-    ctx.fillRect(0, 0, w, h);
+    // BACK SIDE: Satin-finish Deep Brand Shade overlaid with Liquid Metallic Wave Ribbons (cached base layer)
+    const backBaseKey = `${w}|${h}|${themeKey}|${brandColor}|${accentColor}|${cutoutSlot ? 1 : 0}`;
+    const drawBackBase = (bctx) => {
+      const bgGrad = bctx.createLinearGradient(0, 0, w * 0.6, h);
+      bgGrad.addColorStop(0, darkenHex(brandColor, 0.36));
+      bgGrad.addColorStop(0.5, darkenHex(brandColor, 0.22));
+      bgGrad.addColorStop(1, '#0c070a');
+      bctx.fillStyle = bgGrad;
+      bctx.fillRect(0, 0, w, h);
 
-    ctx.save();
-    const rib1 = ctx.createLinearGradient(0, h * 0.35, w, h * 0.85);
-    rib1.addColorStop(0, rgbaFromHex(accentColor, 0.42));
-    rib1.addColorStop(0.5, 'rgba(245, 195, 110, 0.32)');
-    rib1.addColorStop(1, rgbaFromHex(brandColor, 0.14));
-    ctx.fillStyle = rib1;
-    ctx.beginPath();
-    ctx.moveTo(-w * 0.1, h * 0.62);
-    ctx.bezierCurveTo(w * 0.28, h * 0.44, w * 0.62, h * 0.78, w * 1.1, h * 0.52);
-    ctx.lineTo(w * 1.1, h * 0.74);
-    ctx.bezierCurveTo(w * 0.68, h * 0.94, w * 0.32, h * 0.6, -w * 0.1, h * 0.82);
-    ctx.closePath();
-    ctx.fill();
+      bctx.save();
+      const rib1 = bctx.createLinearGradient(0, h * 0.35, w, h * 0.85);
+      rib1.addColorStop(0, rgbaFromHex(accentColor, 0.42));
+      rib1.addColorStop(0.5, 'rgba(245, 195, 110, 0.32)');
+      rib1.addColorStop(1, rgbaFromHex(brandColor, 0.14));
+      bctx.fillStyle = rib1;
+      bctx.beginPath();
+      bctx.moveTo(-w * 0.1, h * 0.62);
+      bctx.bezierCurveTo(w * 0.28, h * 0.44, w * 0.62, h * 0.78, w * 1.1, h * 0.52);
+      bctx.lineTo(w * 1.1, h * 0.74);
+      bctx.bezierCurveTo(w * 0.68, h * 0.94, w * 0.32, h * 0.6, -w * 0.1, h * 0.82);
+      bctx.closePath();
+      bctx.fill();
 
-    const rib2 = ctx.createLinearGradient(w, h * 0.25, 0, h * 0.95);
-    rib2.addColorStop(0, 'rgba(216, 162, 74, 0.28)');
-    rib2.addColorStop(0.6, rgbaFromHex(accentColor, 0.26));
-    rib2.addColorStop(1, 'rgba(255, 255, 255, 0.04)');
-    ctx.fillStyle = rib2;
-    ctx.beginPath();
-    ctx.moveTo(w * 0.45, h * 0.18);
-    ctx.bezierCurveTo(w * 0.92, h * 0.32, w * 0.55, h * 0.68, w * 1.05, h * 0.86);
-    ctx.lineTo(w * 1.05, h * 1.02);
-    ctx.bezierCurveTo(w * 0.42, h * 0.82, w * 0.72, h * 0.42, w * 0.25, h * 0.26);
-    ctx.closePath();
-    ctx.fill();
-    ctx.restore();
+      const rib2 = bctx.createLinearGradient(w, h * 0.25, 0, h * 0.95);
+      rib2.addColorStop(0, 'rgba(216, 162, 74, 0.28)');
+      rib2.addColorStop(0.6, rgbaFromHex(accentColor, 0.26));
+      rib2.addColorStop(1, 'rgba(255, 255, 255, 0.04)');
+      bctx.fillStyle = rib2;
+      bctx.beginPath();
+      bctx.moveTo(w * 0.45, h * 0.18);
+      bctx.bezierCurveTo(w * 0.92, h * 0.32, w * 0.55, h * 0.68, w * 1.05, h * 0.86);
+      bctx.lineTo(w * 1.05, h * 1.02);
+      bctx.bezierCurveTo(w * 0.42, h * 0.82, w * 0.72, h * 0.42, w * 0.25, h * 0.26);
+      bctx.closePath();
+      bctx.fill();
+      bctx.restore();
 
-    drawFourPointStar(ctx, w * 0.82, h * 0.22, w * 0.022, '#fae5a8');
-    drawFourPointStar(ctx, w * 0.74, h * 0.28, w * 0.014, '#ffffff');
-    drawFourPointStar(ctx, w * 0.86, h * 0.58, w * 0.025, '#fae5a8');
-    drawFourPointStar(ctx, w * 0.16, h * 0.72, w * 0.016, '#ffffff');
+      drawFourPointStar(bctx, w * 0.82, h * 0.22, w * 0.022, '#fae5a8');
+      drawFourPointStar(bctx, w * 0.74, h * 0.28, w * 0.014, '#ffffff');
+      drawFourPointStar(bctx, w * 0.86, h * 0.58, w * 0.025, '#fae5a8');
+      drawFourPointStar(bctx, w * 0.16, h * 0.72, w * 0.016, '#ffffff');
 
-    const slotW = w * 0.2125;
-    const slotH = h * 0.0311;
-    const slotX = (w - slotW) / 2;
-    const slotY = h * 0.0422;
-    if (!cutoutSlot) {
-      ctx.fillStyle = '#070406';
-      roundRectPath(ctx, slotX, slotY, slotW, slotH, slotH / 2);
-      ctx.fill();
-    } else {
-      roundRectPath(ctx, slotX, slotY, slotW, slotH, slotH / 2);
-    }
-    ctx.strokeStyle = 'rgba(250, 229, 168, 0.38)';
-    ctx.lineWidth = Math.max(2, w * 0.004);
-    ctx.stroke();
+      const slotW = w * 0.2125;
+      const slotH = h * 0.0311;
+      const slotX = (w - slotW) / 2;
+      const slotY = h * 0.0422;
+      if (!cutoutSlot) {
+        bctx.fillStyle = '#070406';
+        roundRectPath(bctx, slotX, slotY, slotW, slotH, slotH / 2);
+        bctx.fill();
+      } else {
+        roundRectPath(bctx, slotX, slotY, slotW, slotH, slotH / 2);
+      }
+      bctx.strokeStyle = 'rgba(250, 229, 168, 0.38)';
+      bctx.lineWidth = Math.max(2, w * 0.004);
+      bctx.stroke();
 
-    ctx.fillStyle = '#ffffff';
-    ctx.font = `800 ${Math.round(w * 0.046)}px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif`;
-    ctx.textAlign = 'left';
-    ctx.fillText('Vane Audio', w * 0.082, h * 0.114);
+      bctx.fillStyle = '#ffffff';
+      bctx.font = `800 ${Math.round(w * 0.046)}px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif`;
+      bctx.textAlign = 'left';
+      bctx.fillText('Vane Audio', w * 0.082, h * 0.114);
 
-    ctx.fillStyle = 'rgba(250, 229, 168, 0.9)';
-    ctx.font = `700 ${Math.round(w * 0.028)}px ui-monospace, SFMono-Regular, monospace`;
-    ctx.textAlign = 'right';
-    ctx.fillText(`MUSIC PASS // ${themePreset.serial}`, w * 0.918, h * 0.112);
+      bctx.fillStyle = 'rgba(250, 229, 168, 0.9)';
+      bctx.font = `700 ${Math.round(w * 0.028)}px ui-monospace, SFMono-Regular, monospace`;
+      bctx.textAlign = 'right';
+      bctx.fillText(`MUSIC PASS // ${themePreset.serial}`, w * 0.918, h * 0.112);
+    };
+    const cachedBack = getPassBaseCanvas('back', backBaseKey, w, h, canvas, drawBackBase);
+    if (cachedBack) ctx.drawImage(cachedBack, 0, 0);
+    else drawBackBase(ctx);
 
     ctx.textAlign = 'left';
     ctx.fillStyle = '#ffffff';
@@ -1732,7 +1794,11 @@ export async function mountLanyard(container, initialOptions = {}) {
   let flingBoostUntil = 0;
   let lastPaintedProgress = -1;
   let pendingUpdateTimer = 0;
+  let pendingImgTimer = 0;
   let lastCardRect = { x: 0, y: 0, w: 0, h: 0 };
+  let lastHintText = '';
+  let lastHintBg = '';
+  let lastHintOpen = false;
   const clock = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
   let lastActiveAt = clock();
   let windGain = 1;
@@ -1774,7 +1840,7 @@ export async function mountLanyard(container, initialOptions = {}) {
       fillLight.position.set(3, -1, 4);
       scene.add(ambient, keyLight, fillLight);
 
-      const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy?.() || 1);
+      const maxAniso = Math.min(4, renderer.capabilities.getMaxAnisotropy?.() || 1);
       const grainNormal = createGrainNormalTexture(THREE);
       const wovenNormal = createWovenNormalTexture(THREE);
       const makeFaceTex = (cv) => {
@@ -1894,7 +1960,7 @@ export async function mountLanyard(container, initialOptions = {}) {
       clampPivot.add(collarMesh, neckMesh, clampMesh);
       cardGroup.add(bodyMesh, frontMesh, backMesh, ringMesh, clampPivot);
 
-      const STRAP_SEGMENTS = 72;
+      const STRAP_SEGMENTS = 44;
       const STRAP_ROWS = STRAP_SEGMENTS + 1;
       const strapPos = new Float32Array(STRAP_ROWS * 2 * 3);
       const strapNorm = new Float32Array(STRAP_ROWS * 2 * 3);
@@ -2188,16 +2254,7 @@ export async function mountLanyard(container, initialOptions = {}) {
       backCanvas.height = h;
       resized = true;
     }
-    let metaKey = '';
-    try {
-      // Progress is quantised to the same 2.5% step setProgress() uses, so a
-      // sub-step change in the ring does not defeat the unchanged-content skip.
-      metaKey = JSON.stringify(settings.cardMeta || null, (k, v) =>
-        k === 'progress' && typeof v === 'number' ? Math.round(v * 40) : v
-      );
-    } catch {
-      metaKey = String(Math.random());
-    }
+    const metaKey = buildCardMetaSignature(settings.cardMeta);
     const sig = `${imagesVersion}|${settings.finish}|${settings.orientation}|${metaKey}`;
     if (!resized && sig === facesSig) return false;
     facesSig = sig;
@@ -2460,8 +2517,8 @@ export async function mountLanyard(container, initialOptions = {}) {
 
     for (let i = 0; i < gl.STRAP_ROWS; i++) {
       const t = i / gl.STRAP_SEGMENTS;
-      gl.strapCurve.getPointAt(t, gl.vPt);
-      gl.strapCurve.getTangentAt(t, gl.vTan);
+      gl.strapCurve.getPoint(t, gl.vPt);
+      gl.strapCurve.getTangent(t, gl.vTan);
       if (gl.vTan.lengthSq() < 1e-8) gl.vTan.set(0, -1, 0);
       else gl.vTan.normalize();
 
@@ -2534,12 +2591,22 @@ export async function mountLanyard(container, initialOptions = {}) {
 
     if (hintPill) {
       if (gestureHint) {
-        hintPill.textContent = gestureHint;
-        hintPill.style.background = brandColor;
-        hintPill.hidden = false;
-      } else {
+        if (lastHintText !== gestureHint) {
+          hintPill.textContent = gestureHint;
+          lastHintText = gestureHint;
+        }
+        if (lastHintBg !== brandColor) {
+          hintPill.style.background = brandColor;
+          lastHintBg = brandColor;
+        }
+        if (!lastHintOpen) {
+          hintPill.hidden = false;
+          lastHintOpen = true;
+        }
+      } else if (lastHintOpen) {
         hintPill.hidden = true;
         hintPill.classList.remove('is-detent');
+        lastHintOpen = false;
       }
     }
   };
@@ -2886,11 +2953,11 @@ export async function mountLanyard(container, initialOptions = {}) {
   const triggerTrackTransition = (direction = 'next') => {
     const sign = direction === 'prev' ? 1 : -1;
     touch();
-    flingBoostUntil = Date.now() + 260;
-    sim.body.velocity.x = clamp(sim.body.velocity.x + sign * 3.2, -9, 9);
-    sim.body.velocity.y = clamp(sim.body.velocity.y + 1.1, -6, 6);
+    flingBoostUntil = Date.now() + 620;
+    sim.body.velocity.x = clamp(sim.body.velocity.x + sign * 3.1, -8.5, 8.5);
+    sim.body.velocity.y = clamp(sim.body.velocity.y + 1.0, -5.5, 5.5);
     const up = scratch.a.set(0, 1, 0).applyQuaternion(sim.body.quaternion);
-    sim.body.angular.addScaledVector(up, FLIP_SPIN * 0.85 * sign);
+    sim.body.angular.addScaledVector(up, FLIP_SPIN * 0.8 * sign);
     start();
   };
 
@@ -2915,8 +2982,10 @@ export async function mountLanyard(container, initialOptions = {}) {
       if (!targetFront || readyFront) loadedFrontUrl = targetFront;
       if (!targetBack || readyBack) loadedBackUrl = targetBack;
       imagesVersion++;
-      paintFaces();
-      render();
+      if (Date.now() >= flingBoostUntil || firstPlace) {
+        paintFaces();
+        render();
+      }
       start();
       if ((targetFront && !readyFront) || (targetBack && !readyBack)) {
         Promise.all([
@@ -2929,9 +2998,20 @@ export async function mountLanyard(container, initialOptions = {}) {
           loadedFrontUrl = targetFront;
           loadedBackUrl = targetBack;
           imagesVersion++;
-          paintFaces();
-          render();
-          start();
+          const commitImage = () => {
+            pendingImgTimer = 0;
+            if (!alive || token !== imageToken) return;
+            paintFaces();
+            render();
+            start();
+          };
+          const waitImg = flingBoostUntil - Date.now();
+          if (waitImg > 16) {
+            clearTimeout(pendingImgTimer);
+            pendingImgTimer = setTimeout(commitImage, waitImg);
+          } else {
+            commitImage();
+          }
         });
       }
     } else {
@@ -2975,8 +3055,13 @@ export async function mountLanyard(container, initialOptions = {}) {
     try { navigator.vibrate?.(ms); } catch {}
     if (!hintPill) return;
     hintPill.classList.remove('is-detent');
-    void hintPill.offsetWidth;
-    hintPill.classList.add('is-detent');
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+        if (alive && hintPill) hintPill.classList.add('is-detent');
+      });
+    } else {
+      hintPill.classList.add('is-detent');
+    }
   };
 
   const PULL_TOGGLE_PX = 56;
@@ -3191,7 +3276,11 @@ export async function mountLanyard(container, initialOptions = {}) {
     const rawH = container.clientHeight || 0;
     const cw = Math.max(240, rawW || 310);
     const ch = Math.max(280, rawH || 360);
-    const dpr = Math.min((typeof window !== 'undefined' && window.devicePixelRatio) || 1, 2);
+    const rawDpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
+    const isCoarseTouch =
+      typeof window !== 'undefined' &&
+      Boolean(window.matchMedia?.('(pointer: coarse)')?.matches || (navigator.maxTouchPoints > 0 && cw <= 520));
+    const dpr = Math.min(rawDpr, isCoarseTouch ? 1.65 : 2);
     const dimensionsChanged = cw !== view.width || ch !== view.height || dpr !== view.dpr;
     if (rawW > 0 && rawH > 0) {
       const rect = container.getBoundingClientRect?.();
@@ -3365,6 +3454,7 @@ export async function mountLanyard(container, initialOptions = {}) {
       if (!alive) return;
       alive = false;
       clearTimeout(pendingUpdateTimer);
+      clearTimeout(pendingImgTimer);
       stopLoop();
       resizeObserver?.disconnect();
       intersectionObserver?.disconnect();

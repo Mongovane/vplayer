@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN" data-pass-skin="true" data-stage-mode="lanyard" data-app-version="v181">
+<html lang="zh-CN" data-pass-skin="true" data-stage-mode="lanyard" data-app-version="v182">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
@@ -18,8 +18,8 @@
 <link rel="icon" href="/img/vane.svg" type="image/svg+xml">
 <link rel="icon" href="/img/vane-192.png" sizes="192x192" type="image/png">
 <link rel="apple-touch-icon" href="/img/vane-180.png">
-<script src="/src/boot-ios.js?v=v181"></script>
-<link rel="stylesheet" href="/styles/vane.css?v=v181">
+<script src="/src/boot-ios.js?v=v182"></script>
+<link rel="stylesheet" href="/styles/vane.css?v=v182">
 <link rel="preconnect" href="https://p1.music.126.net" crossorigin>
 </head>
 <body>
@@ -35,38 +35,31 @@
 <!-- Login gate. Shown only when the deployment requires membership and the
      visitor isn't signed in. Blocks the whole app until they join or claim. -->
 <div class="gate" id="loginGate" hidden>
-  <div class="gate__pass-wrap">
-    <div class="stage-lanyard__swatches gate__swatches" id="gateThemePick" role="group" aria-label="登入铭牌主题色切换">
-      <button type="button" class="stage-swatch" data-crew-char="crimson" aria-pressed="true" title="绯红" style="--sw:#b9343c"></button>
-      <button type="button" class="stage-swatch" data-crew-char="cobalt" aria-pressed="false" title="深海" style="--sw:#4964a0"></button>
-      <button type="button" class="stage-swatch" data-crew-char="lavender" aria-pressed="false" title="雾紫" style="--sw:#9b86bc"></button>
-      <button type="button" class="stage-swatch" data-crew-char="terracotta" aria-pressed="false" title="陶土" style="--sw:#ba7159"></button>
-      <button type="button" class="stage-swatch" data-crew-char="amethyst" aria-pressed="false" title="星紫" style="--sw:#9161c6"></button>
-      <button type="button" class="stage-swatch" data-crew-char="indigo" aria-pressed="false" title="群青" style="--sw:#6669b3"></button>
-      <button type="button" class="stage-swatch" data-crew-char="moonstone" aria-pressed="false" title="月岩" style="--sw:#7779ad"></button>
-      <button type="button" class="stage-swatch" data-crew-char="slate" aria-pressed="false" title="钛灰" style="--sw:#575f75"></button>
-      <button type="button" class="stage-swatch" data-crew-char="amber" aria-pressed="false" title="流金" style="--sw:#ac884b"></button>
-    </div>
-    <div class="gate__lanyard" aria-hidden="true">
-      <div class="gate__strap"><span class="gate__strap-word">VANE AUDIO</span></div>
-      <div class="gate__clamp"></div>
-      <div class="gate__ring"></div>
-    </div>
+  <div class="gate__wrap">
     <div class="gate__card">
-      <div class="gate__slot" aria-hidden="true"></div>
-      <div class="gate__pass-head">
-        <span class="gate__pass-org">Vane Audio</span>
-        <span class="gate__pass-tag">ACCESS PASS <i>///</i></span>
-      </div>
-      <div class="gate__medallion" aria-hidden="true">
-        <div class="gate__medallion-ring">
-          <svg viewBox="0 0 64 64" class="gate__mark"><use href="#i-pass-logo"/></svg>
+      <div class="gate__header">
+        <div class="gate__logo">
+          <span class="gate__seal" aria-hidden="true">
+            <svg viewBox="-2 -2 29 28" class="gate__vane"><use href="#i-vane"/></svg>
+          </span>
+          <span class="gate__wordmark">VANE</span>
         </div>
-        <span class="gate__pill">+ CREW PASS · 成员通行</span>
+        <span class="gate__badge">私有声场 · INVITE ONLY</span>
       </div>
-      <div class="gate__brand"><span>欢迎来听歌</span></div>
-      <p class="gate__hint">输入站长发你的邀请码和昵称就能开始听</p>
-      <div class="gate__ticket-box">
+
+      <div class="gate__hero">
+        <div class="gate__turntable" aria-hidden="true">
+          <span class="gate__groove gate__groove--outer"></span>
+          <span class="gate__groove gate__groove--inner"></span>
+          <span class="gate__disc">
+            <svg viewBox="-2 -2 29 28" class="gate__mark"><use href="#i-vane"/></svg>
+          </span>
+        </div>
+        <h1 class="gate__brand">欢迎来到 Vane</h1>
+        <p class="gate__hint">输入站长分享的邀请码与昵称，即刻加入共享听歌</p>
+      </div>
+
+      <div class="gate__form">
         <div class="gate__field">
           <input id="gateCode" placeholder="邀请码" autocomplete="off" autocapitalize="characters" spellcheck="false" style="text-transform:uppercase">
           <input id="gateName" placeholder="怎么称呼你" autocomplete="nickname">
@@ -74,28 +67,44 @@
         <button class="btn btn--brass gate__btn" id="gateJoinBtn">立即进入</button>
         <p class="gate__status" id="gateStatus"></p>
       </div>
-      <details class="gate__more" id="gateMoreFold">
-        <summary>设口令防重名 / 老成员找回</summary>
-        <p class="gate__more-note">之前用过的话，上面填原昵称或 REC- 找回码就能直接重登；多人同码可设一个小口令。</p>
-        <div class="gate__pin-row">
-          <input id="gatePasskey" type="password" placeholder="可选：重入口令（防重名）" autocomplete="off">
-        </div>
-      </details>
-      <details class="gate__owner">
-        <summary>我是站长 · 认领站点</summary>
-        <div class="gate__field" style="margin-top:8px">
-          <input id="gateSecret" type="password" placeholder="输入 OWNER_SECRET">
-          <button class="btn" id="gateClaimBtn">认领</button>
-        </div>
-      </details>
-      <div class="gate__barcode-row" aria-hidden="true">
-        <div class="gate__barcode">
-          <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
-        </div>
-        <div class="gate__serial">
-          <strong>VANE AUDIO PASS · NO. VP-GATE</strong>
-          <span>PRIVATE STATION · INVITE ONLY · ENCRYPTED</span>
-        </div>
+
+      <div class="gate__folds">
+        <details class="gate__more" id="gateMoreFold">
+          <summary>
+            <span>设口令防重名 / 老成员找回</span>
+            <svg class="gate__chev" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chevron"/></svg>
+          </summary>
+          <p class="gate__more-note">之前来过的话，上面填原昵称或 REC- 找回码就能重登；多人用同一邀请码时可设口令防撞名。</p>
+          <div class="gate__pin-row">
+            <input id="gatePasskey" type="password" placeholder="可选：重入口令（防重名）" autocomplete="off">
+          </div>
+        </details>
+
+        <details class="gate__owner">
+          <summary>
+            <span>我是站长 · 认领站点</span>
+            <svg class="gate__chev" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chevron"/></svg>
+          </summary>
+          <div class="gate__field" style="margin-top:8px">
+            <input id="gateSecret" type="password" placeholder="输入 OWNER_SECRET">
+            <button class="btn" id="gateClaimBtn">认领</button>
+          </div>
+        </details>
+      </div>
+    </div>
+
+    <div class="gate__palette">
+      <span class="gate__palette-label">声场色调</span>
+      <div class="stage-lanyard__swatches gate__swatches" id="gateThemePick" role="group" aria-label="站点主题色切换">
+        <button type="button" class="stage-swatch" data-crew-char="crimson" aria-pressed="true" title="绯红" style="--sw:#b9343c"></button>
+        <button type="button" class="stage-swatch" data-crew-char="cobalt" aria-pressed="false" title="深海" style="--sw:#4964a0"></button>
+        <button type="button" class="stage-swatch" data-crew-char="lavender" aria-pressed="false" title="雾紫" style="--sw:#9b86bc"></button>
+        <button type="button" class="stage-swatch" data-crew-char="terracotta" aria-pressed="false" title="陶土" style="--sw:#ba7159"></button>
+        <button type="button" class="stage-swatch" data-crew-char="amethyst" aria-pressed="false" title="星紫" style="--sw:#9161c6"></button>
+        <button type="button" class="stage-swatch" data-crew-char="indigo" aria-pressed="false" title="群青" style="--sw:#6669b3"></button>
+        <button type="button" class="stage-swatch" data-crew-char="moonstone" aria-pressed="false" title="月岩" style="--sw:#7779ad"></button>
+        <button type="button" class="stage-swatch" data-crew-char="slate" aria-pressed="false" title="钛灰" style="--sw:#575f75"></button>
+        <button type="button" class="stage-swatch" data-crew-char="amber" aria-pressed="false" title="流金" style="--sw:#ac884b"></button>
       </div>
     </div>
   </div>
@@ -692,7 +701,7 @@
   <div class="sheet sheet--fullscreen">
     <div class="sheet__head oh">
       <h2 id="settingsTitle">设置</h2>
-      <span class="gauge vr" style="margin-left:auto">VANE · V181</span>
+      <span class="gauge vr" style="margin-left:auto">VANE · V182</span>
       <button class="iconbtn ib" id="settingsClose" aria-label="Close settings">
         <svg viewBox="0 0 24 24"><use href="#i-close"/></svg>
       </button>
@@ -878,9 +887,9 @@
             </summary>
             <div class="fold-row__body">
               <div class="si si--sub">
-                <div class="sn">
+                <div class="si__meta" style="margin-bottom:8px">
                   <span class="si__title">离线空间上限</span>
-                  <span class="sn__hint">超出后按最近最少播放自动腾出空间</span>
+                  <span class="si__sub">超出后按最近最少播放自动腾出空间</span>
                 </div>
                 <div class="srcpick sg" id="quotaPick" role="group" aria-label="Offline size limit"></div>
                 <div class="set-actions">
@@ -969,9 +978,9 @@
             </summary>
             <div class="fold-row__body">
               <div class="si si--sub">
-                <div class="sn">
+                <div class="si__meta">
                   <span class="si__title">氛围混音</span>
-                  <span class="sn__hint" id="ambienceNote">独立合成 · 不影响锁屏</span>
+                  <span class="si__sub" id="ambienceNote">独立合成 · 不影响锁屏</span>
                 </div>
                 <div class="srcpick sg" id="ambiencePick" role="group" aria-label="环境氛围混音">
                   <button type="button" data-ambience="off" aria-pressed="true">关</button>
@@ -1266,6 +1275,6 @@
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="hint" id="iosInstallHint"><span id="iosInstallHintText">点底部「分享」→「添加到主屏幕」，仅限本人设备免重登。</span><button type="button" id="iosInstallHintClose">知道了</button></div>
 
-<script type="module" src="/src/main.js?v=v181"></script>
+<script type="module" src="/src/main.js?v=v182"></script>
 </body>
 </html>

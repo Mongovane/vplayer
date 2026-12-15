@@ -1,3 +1,21 @@
+# v182 · 全屏歌词去白边、PWA 甩牌帧率深度优化、设置折叠面板打磨与非塑料进站页重设计
+
+1. **彻底消除全屏歌词白边 / 发光光晕（`public/styles/vane.css`）**：
+   - 移除亮色 Pass Skin 下 `#lyricOverlay .lyrics p.lyric.is-seek-target` 与 `.c` 字符上的纯白发光阴影（`rgba(255, 255, 255, 0.96)`），并统一设置 `text-shadow: none !important`、`-webkit-text-stroke: 0` 与 `-webkit-font-smoothing: antialiased`。
+   - 取消亮色全屏歌词常驻 `will-change: transform, opacity` 与 `translateZ(0)` 强制离屏放大产生的 WebKit 次像素边缘渗白问题。
+2. **PWA 3D 铭牌甩牌流畅度深度优化（`public/src/lanyard.js`、`public/src/main.js`）**：
+   - **消除甩牌手势同步阻塞**：将 `saveSession()` 改为 800ms 防抖异步落盘（`scheduleSaveSession()`），并将 `track` 与 `favorites` 触发的跨列表封面合并与全列表重绘包裹进 `deferred()`，避免切歌/双击红心时在 `pointerup` 帧内序列化数百首队列引发掉帧。
+   - **静态 PVC/缎面卡底缓存 + 轻量化纹理**：在 `paintVPlayerPassCard()` 中抽离静态底图缓存 `getPassBaseCanvas()`（避免每次歌词与进度更新重绘渐变/网格/丝带），采用轻量签名函数 `buildCardMetaSignature()` 替代每帧全对象 `JSON.stringify`；贴图宽度调优至 `560px`、粗指针移动端 DPR 上限调优至 `1.65`、各向异性采样收敛至 `4`。
+   - **延长甩牌保护窗 + O(1) 挂绳曲线**：将 `triggerTrackTransition` 动效保护期 `flingBoostUntil` 从 `260ms` 延至 `620ms`，并保护异步封面回调 `pendingImgTimer` 不抢占飞行帧；将挂绳几何精简至 `44` 段并用 `getPoint`/`getTangent` 替代逐点 200 抽样二分查表，同时收敛物理步进预算（`MAX_STEP = 1/480`、`MAX_SUBSTEPS = 10`）并用 `requestAnimationFrame` 替换 `hintPill.offsetWidth` 强迫重排。
+3. **设置面板折叠手风琴与文字布局优化（`public/index.html`、`public/styles/vane.css`）**：
+   - 将「离线空间上限」说明从右侧挤占行迁至 `.si__sub`，允许 `.sn` 自动温和换行并防止 `#ownerRoleBadge` 等徽章换行折断；为亮色 Pass Skin 补齐折叠展开高亮、`opt__badge`、`.set-check-pill` 与 `.source-ha-bar` 对比度样式，修复暗色表盘模式下 `.owner-uses-select` 错位白底问题。
+   - 移动端（`<= 560px` / `<= 640px`）统一 `#quotaPick` 3 列网格、对齐自定义音源输入网格按钮，防止窄屏挤压。
+4. **重新设计高质感私有声场进站页 `#loginGate`（`public/index.html`、`public/styles/vane.css`）**：
+   - 彻底移除挂绳织带、金属扣环、打孔槽、塑料工牌图标与装饰条形码等元素，重构为磨砂工作室玻璃 + 唱片同心声场徽章（沿用经典 `#i-vane` 风向标图腾）与清晰的「邀请码 + 昵称」入席表单，并在卡片下方提供 9 款声场色调点缀条，同时完整保留所有原 DOM ID、老成员找回/口令防撞折叠与站长认领入口。
+5. **版本升级至 `v182`（`public/sw.js`、`public/index.html`、`public/src/boot-ios.js`、`public/src/main.js`）**。
+
+---
+
 # v181 · 根治收藏/云端封面丢失（同步覆盖与 D1 自动补齐）& 榜单平台按钮居中修复
 
 1. **彻底修复收藏/云端/切歌封面不显示问题（`public/src/main.js`、`public/src/list.js`、`functions/api/_members.js`、`functions/api/[[path]].js`）**：

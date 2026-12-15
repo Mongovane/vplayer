@@ -4070,8 +4070,20 @@ function cycleMode() {
 
 const SESSION_KEY = 'vplayer:session';
 let sessionReady = false;
+let sessionSaveTimer = 0;
+
+function scheduleSaveSession(delayMs = 800) {
+  if (!sessionReady) return;
+  clearTimeout(sessionSaveTimer);
+  sessionSaveTimer = setTimeout(() => {
+    sessionSaveTimer = 0;
+    saveSession();
+  }, delayMs);
+}
 
 function saveSession() {
+  clearTimeout(sessionSaveTimer);
+  sessionSaveTimer = 0;
   const s = store.get();
   try {
     if (!s.tracks.length && !s.upNext.length) {
@@ -8329,13 +8341,13 @@ function bindStore() {
   // A favourite is captured from a search row, which may carry no artwork at
   // all — covers for QQ and KuGou only exist once a track is resolved. When
   // that happens, fill the saved copy in rather than leaving it blank forever.
-  store.on(['track'], () => {
+  store.on(['track'], deferred(() => {
     const t = store.get().track;
     if (!t) return;
     syncCoversAcrossLists({ extra: [t], render: true });
-  });
+  }));
   store.on(['tracks', 'index', 'upNext', 'playlistName'], () => {
-    if (sessionReady) saveSession();
+    scheduleSaveSession(800);
   });
   store.on(['index', 'track'], deferred(() => {
     queueList.render(true);
@@ -8353,15 +8365,18 @@ function bindStore() {
     }
   }));
   store.on(['offlineTracks'], () => offlineList.render(true));
-  store.on(['favorites', 'libraryAvailable', 'libraryIds'], () => {
+  const renderAllFavDependentLists = deferred(() => {
     queueList.render(true);
     searchList.render(true);
     favList.render(true);
     offlineList.render(true);
     cloudList.render(true);
     if (chartTracks.length) chartList.render(true);
+  });
+  store.on(['favorites', 'libraryAvailable', 'libraryIds'], () => {
     paintFavourites();
     paintNowFav();
+    renderAllFavDependentLists();
   });
 }
 
@@ -8509,7 +8524,7 @@ async function boot() {
   // draws the real active track + cover rather than "Nothing on the air".
   setMainStageMode(mainStageMode);
 
-  const APP_BUILD_VER = 'V181';
+  const APP_BUILD_VER = 'V182';
   const verBadgeEarly = document.querySelector('#settingsScrim .vr');
   if (verBadgeEarly) {
     verBadgeEarly.textContent = `VANE · ${APP_BUILD_VER}`;
@@ -8737,7 +8752,7 @@ async function boot() {
       if (ctrlUrl.includes(`v=${APP_BUILD_VER.toLowerCase()}`)) return;
       markUpdateReady();
     });
-    navigator.serviceWorker.register('/sw.js?v=v181', { updateViaCache: 'none' }).then((reg) => {
+    navigator.serviceWorker.register('/sw.js?v=v182', { updateViaCache: 'none' }).then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
   }
