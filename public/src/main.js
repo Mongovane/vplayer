@@ -325,7 +325,7 @@ function syncDocumentThemeMeta(isPassSkin, paperColor = '#f8f3f4') {
   if (typeof document === 'undefined') return;
   const scheme = isPassSkin ? 'light' : 'dark';
   const themeColor = isPassSkin ? paperColor : '#06090c';
-  const statusStyle = isPassSkin ? 'default' : 'black-translucent';
+  const statusStyle = 'black-translucent';
   const schemeMeta = document.querySelector('meta[name="color-scheme"]');
   if (schemeMeta) schemeMeta.setAttribute('content', scheme);
   const themeMeta = document.querySelector('meta[name="theme-color"]');
@@ -8530,7 +8530,7 @@ async function boot() {
   // draws the real active track + cover rather than "Nothing on the air".
   setMainStageMode(mainStageMode);
 
-  const APP_BUILD_VER = 'V184';
+  const APP_BUILD_VER = 'V185';
   const verBadgeEarly = document.querySelector('#settingsScrim .vr');
   if (verBadgeEarly) {
     verBadgeEarly.textContent = `VANE · ${APP_BUILD_VER}`;
@@ -8758,7 +8758,7 @@ async function boot() {
       if (ctrlUrl.includes(`v=${APP_BUILD_VER.toLowerCase()}`)) return;
       markUpdateReady();
     });
-    navigator.serviceWorker.register('/sw.js?v=v184', { updateViaCache: 'none' }).then((reg) => {
+    navigator.serviceWorker.register('/sw.js?v=v185', { updateViaCache: 'none' }).then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
   }

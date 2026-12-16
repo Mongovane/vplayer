@@ -1,3 +1,12 @@
+# v185 · iOS PWA 顶部状态栏（时间/信号/电池）背景透明沉浸透底
+
+1. **iOS Standalone PWA 全屏透明状态栏透底（`public/index.html`、`public/src/boot-ios.js`、`public/src/main.js`、`public/styles/vane.css`）**：
+   - 将 `<meta name="apple-mobile-web-app-status-bar-style">` 由 `default`（导致系统保留顶部纯色实体条、遮挡网页网格/光晕背景）统一设为 **`black-translucent`**，让网页坐标系直接延伸至屏幕物理顶端 `y = 0`（时间、灵动岛、信号与电池正下方即可透出完整格纹与主题光晕背景）。
+   - 为浅色 Pass Skin 桌面独立模式（`data-pwa-standalone="true"`）在 `.wash`、全屏歌词 `#lyricOverlay`、设置页 `#settingsScrim` 与进站门禁 `#loginGate` 顶部叠加极轻柔半透明渐变（保留底纹透出感的同时兼顾系统白色时间/电量字迹清晰可读），并移除暗色表盘模式下 `.wash` / 浮层顶部的纯黑遮盖带。
+   - **升级 PWA 缓存版本至 `v185`（`public/sw.js` `vplayer-runtime-v185`）**。
+
+---
+
 # v184 · 三平台搜索原唱统一置顶、屏蔽 58s/78s 假原版与纯音乐误判、加速并保障歌曲宝兜底可达
 
 1. **彻底根治“假原版 / 纯音乐 / 试听截断”抢占播放（`functions/api/[[path]].js`、`public/src/api.js`、`public/src/engine.js`、`public/src/main.js`）**：

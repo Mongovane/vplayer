@@ -51,7 +51,7 @@
     var metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) metaTheme.setAttribute('content', isPassSkin ? theme.paper : '#06090c');
     var metaStatus = document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');
-    if (metaStatus) metaStatus.setAttribute('content', isPassSkin ? 'default' : 'black-translucent');
+    if (metaStatus) metaStatus.setAttribute('content', 'black-translucent');
 
     try {
       var locSearch = window.location.search || '';
@@ -143,8 +143,11 @@
       }
 
       if (standalone) {
+        docEl.dataset.pwaStandalone = 'true';
         var row = document.getElementById('installRow');
         if (row) row.hidden = true;
+      } else {
+        delete docEl.dataset.pwaStandalone;
       }
     }
 
@@ -171,7 +174,7 @@
       docEl.classList.remove('is-booting');
     }, 1900);
 
-    var VER = 'v184';
+    var VER = 'v185';
     var prev = localStorage.getItem('vane:build');
     if (prev !== VER) {
       localStorage.setItem('vane:build', VER);

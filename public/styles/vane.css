@@ -4870,9 +4870,7 @@ body {
   background:
     linear-gradient(
       180deg,
-      #06090c 0px,
-      #06090c calc(var(--safe-top-bar, 10px) + 16px),
-      transparent calc(var(--safe-top-bar, 10px) + 84px),
+      transparent 0%,
       transparent 78%,
       #06090c 93%,
       #06090c 100%
@@ -4930,12 +4928,6 @@ body {
 .lyric-overlay {
   padding: var(--safe-top-bar, max(10px, calc(env(safe-area-inset-top, 0px) + 12px))) 0 0 !important;
   background:
-    linear-gradient(
-      180deg,
-      #06090c 0px,
-      #06090c calc(var(--safe-top-bar, 10px) + 16px),
-      transparent calc(var(--safe-top-bar, 10px) + 88px)
-    ),
     radial-gradient(70% 38% at 50% 55%, hsl(var(--h) 45% 13%), #06090c 80%) !important;
 }
 
@@ -6465,6 +6457,24 @@ html[data-pass-skin="true"] #settingsScrim.ov {
     linear-gradient(90deg, color-mix(in srgb, var(--crew-brand, #b9343c) 6.5%, transparent) 1px, transparent 1px),
     var(--crew-paper, #f8f3f4) !important;
   background-size: 100% 100%, 26px 26px, 26px 26px, 100% 100% !important;
+}
+
+/* Transparent iOS PWA status-bar readability fade: grid & theme glow show right behind clock & battery */
+html[data-pass-skin="true"][data-pwa-standalone="true"] .wash,
+html[data-pass-skin="true"][data-pwa-standalone="true"] #lyricOverlay.lyric-overlay,
+html[data-pass-skin="true"][data-pwa-standalone="true"] #settingsScrim.ov {
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--crew-ink, #27171b) 24%, transparent) 0px,
+      color-mix(in srgb, var(--crew-ink, #27171b) 10%, transparent) calc(env(safe-area-inset-top, 0px) * 0.72),
+      transparent calc(env(safe-area-inset-top, 0px) + 14px)
+    ),
+    radial-gradient(circle at 50% 30%, color-mix(in srgb, var(--crew-brand, #b9343c) 18%, transparent), transparent 66%),
+    linear-gradient(color-mix(in srgb, var(--crew-brand, #b9343c) 6.5%, transparent) 1px, transparent 1px),
+    linear-gradient(90deg, color-mix(in srgb, var(--crew-brand, #b9343c) 6.5%, transparent) 1px, transparent 1px),
+    var(--crew-paper, #f8f3f4) !important;
+  background-size: 100% 100%, 100% 100%, 26px 26px, 26px 26px, 100% 100% !important;
 }
 
 /* Seamless full-height 3D Lanyard stage that never overflows above .stage into .mast.top */
@@ -8058,6 +8068,19 @@ html[data-pass-skin="true"] .gate {
   background-size: 100% 100%, 100% 100% !important;
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
+}
+
+html[data-pass-skin="true"][data-pwa-standalone="true"] .gate {
+  background-image:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--crew-ink, #27171b) 24%, transparent) 0px,
+      color-mix(in srgb, var(--crew-ink, #27171b) 10%, transparent) calc(env(safe-area-inset-top, 0px) * 0.72),
+      transparent calc(env(safe-area-inset-top, 0px) + 14px)
+    ),
+    radial-gradient(68% 52% at 50% 14%, color-mix(in srgb, var(--crew-brand, #b9343c) 14%, transparent), transparent 66%),
+    radial-gradient(52% 46% at 88% 86%, color-mix(in srgb, var(--crew-accent, #e0314b) 9%, transparent), transparent 64%) !important;
+  background-size: 100% 100%, 100% 100%, 100% 100% !important;
 }
 
 .gate[hidden] {
