@@ -1349,6 +1349,17 @@ export async function retryCurrentAlternate() {
     });
     armStartWatchdog(s.index, track, mine);
     await audio.play();
+    api
+      .lyrics(track.id, {
+        name: track.name,
+        artist: track.artist,
+        duration: Number(alt.duration) || Number(track.duration) || 0,
+        matchedId: alt.matchedId || undefined,
+      })
+      .then((lines) => {
+        if (mine === token && lines.length) store.set({ lyrics: lines });
+      })
+      .catch(() => {});
   } catch (err) {
     if (mine !== token) return;
     clearStartWatchdog();
@@ -2436,7 +2447,6 @@ export function init() {
         const errToken = token;
         (async () => {
           try {
-            if (await recoverViaFallback(errToken)) return;
             const alt = await api.song(
               trackId,
               s.quality,
@@ -2464,6 +2474,17 @@ export function init() {
                   playbackError: '检测到试听片段，已自动切换完整备用源',
                 });
                 await audio.play();
+                api
+                  .lyrics(trackId, {
+                    name: s.track?.name,
+                    artist: s.track?.artist,
+                    duration: Number(alt.duration) || knownDur,
+                    matchedId: alt.matchedId || undefined,
+                  })
+                  .then((lines) => {
+                    if (errToken === token && lines.length) store.set({ lyrics: lines });
+                  })
+                  .catch(() => {});
                 return;
               }
             }

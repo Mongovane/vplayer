@@ -821,7 +821,7 @@ function intervalToSeconds(interval) {
 async function fetchXunhuisiQqInfo(songMid, signal, hintMeta = null) {
   const mid = bare(songMid);
   if (!mid || isNodeOpen('xunhuisi-qq')) return null;
-  const sub = withBackendTimeout(signal, 4500);
+  const sub = withBackendTimeout(signal, 6500);
   try {
     const res = await fetch(`https://api.xunhuisi.store/API/QQMusic/Song.php?mid=${encodeURIComponent(mid)}`, {
       signal: sub.signal,
@@ -1173,11 +1173,14 @@ const INSTRUMENTAL_META_RE =
 const INSTRUMENTAL_ALBUM_RE =
   /纯音乐|轻音乐|钢琴曲|伴奏|background music|sleep music/i;
 const COVER_EXPLICIT_RE =
-  /翻唱|\bcover\b|[(（\[【]\s*原唱|原唱\s*[:：]/i;
+  /翻唱|\bcover\b|[(（\[【]\s*原唱|原唱\s*[:：]|[(（\[【][^）)\]】]*原版/i;
 const EXTRACT_ORIG_ARTIST_RE =
   /[(（\[【]\s*原唱\s*[:：\s]*([^）)\]】]+)[）)\]】]/i;
 const NON_ORIGINAL_EDITION_RE =
-  /翻唱|\bcover\b|原唱|吉他弹唱|弹唱|钢琴弹唱|翻自|女生版|女声版|男生版|男声版|童声|戏腔|\bdj\b|dj版|remix|加速版?|降速版?|变速|0\.8x|0\.9x|1\.1x|1\.2x|nightcore|slowed|reverb|live|现场|演唱会|demo|小样|片段|试听|铃声|高潮版|电音版|烟嗓|说唱版|方言版|(?:3d)?环绕版?|无损版|(?:治愈|温柔|伤感|高?燃|回忆|深情|沧桑|氛围|爵士|古风|民谣|电子|合唱|摇滚|轻快|甜妹|少年|幼师|抖音|快手|网红|纯享|睡前|深夜)版|气泡音(?:版)?/i;
+  /翻唱|\bcover\b|原唱|吉他弹唱|弹唱|钢琴弹唱|翻自|女生版|女声版|男生版|男声版|童声|戏腔|\bdj\b|dj版|remix|加速版?|降速版?|变速|0\.8x|0\.9x|1\.1x|1\.2x|nightcore|slowed|reverb|live|现场|演唱会|demo|小样|片段|试听|铃声|高潮版|电音版|烟嗓|说唱版|方言版|正式版|电台版|(?:3d)?环绕版?|无损版|(?:治愈|温柔|伤感|高?燃|回忆|深情|沧桑|氛围|爵士|古风|民谣|电子|合唱|摇滚|轻快|甜妹|少年|幼师|抖音|快手|网红|纯享|睡前|深夜)版|气泡音(?:版)?/i;
+const SUSPECT_COVER_ARTIST_RE =
+  /^\s*dj\b|^dj[\u4e00-\u9fff]|[\u4e00-\u9fff]\.\s*(?:[,\/，、]|$)/i;
+const NESTED_BRACKET_RE = /[（(][^）)]*[（(]/;
 
 function splitArtistTokens(raw = '') {
   return String(raw || '')
@@ -1212,11 +1215,23 @@ function isInstrumentalTrack({ name = '', album = '', artist = '' } = {}) {
   return false;
 }
 
+function isInstrumentalLyric(lrc = '') {
+  const raw = String(lrc || '').trim();
+  if (!raw) return false;
+  if (!/(?:没有填词的纯音乐|此歌曲为没有填词|纯音乐[，,\s]*请(?:您)?欣赏)/i.test(raw)) return false;
+  const nonCredit = raw
+    .split(/\r?\n/)
+    .map((line) => line.replace(/\[[^\]]*\]/g, '').trim())
+    .filter((line) => line && !/^(?:作词|作曲|编曲|混音|制作人|母带|出品|发行|未经.*许可)\s*[:：]/i.test(line));
+  return nonCredit.length <= 4;
+}
+
 function prioritizeOriginalSearchItems(items = [], query = '', extraArtistHint = '') {
   if (!Array.isArray(items) || items.length <= 1) return items;
   const q = String(query || '').trim();
   const wantInst = INSTRUMENTAL_META_RE.test(q);
   const wantAlt = NON_ORIGINAL_EDITION_RE.test(q);
+  const wantPlus = /[+＋]/.test(q);
   const rawTerms = q
     .split(/[\s\-—–|/,，、]+/)
     .map((t) => normalizeMatchTitle(t))
@@ -1227,6 +1242,27 @@ function prioritizeOriginalSearchItems(items = [], query = '', extraArtistHint =
     ...splitArtistTokens(extraArtistHint),
   ].filter(Boolean);
 
+  // Build cross-platform (title, leadArtist) consensus set so true multi-platform originals beat single-platform clones
+  const consensusSources = new Map();
+  for (const it of items) {
+    const nm = String(it?.name || '');
+    const ar = String(it?.artist || '');
+    const src = String(it?.source || '').trim().toLowerCase() || (String(it?.id || '').startsWith('qq:') ? 'qq' : String(it?.id || '').startsWith('kg:') ? 'kg' : 'netease');
+    if (
+      isInstrumentalTrack({ name: nm, album: it?.album, artist: ar }) ||
+      (!wantAlt && (COVER_EXPLICIT_RE.test(nm) || NON_ORIGINAL_EDITION_RE.test(nm) || SUSPECT_COVER_ARTIST_RE.test(ar) || NESTED_BRACKET_RE.test(nm))) ||
+      (!wantPlus && /[+＋]/.test(nm))
+    ) {
+      continue;
+    }
+    const base = stripTitleQualifiers(nm) || normalizeMatchTitle(nm);
+    const lead = splitArtistTokens(ar)[0] || '';
+    if (!base || !lead) continue;
+    const key = `${base}::${lead}`;
+    if (!consensusSources.has(key)) consensusSources.set(key, new Set());
+    consensusSources.get(key).add(src);
+  }
+
   const ranked = items.map((it, idx) => {
     const name = String(it?.name || '');
     const artist = String(it?.artist || '');
@@ -1234,6 +1270,9 @@ function prioritizeOriginalSearchItems(items = [], query = '', extraArtistHint =
     const inst = !wantInst && isInstrumentalTrack({ name, album, artist });
     const explicitCover = !wantAlt && COVER_EXPLICIT_RE.test(name);
     const altVer = !wantAlt && !explicitCover && NON_ORIGINAL_EDITION_RE.test(name);
+    const suspectArtist = !wantAlt && SUSPECT_COVER_ARTIST_RE.test(artist);
+    const mashup = !wantAlt && !wantPlus && /[+＋]/.test(name);
+    const nestedBracket = !wantAlt && NESTED_BRACKET_RE.test(name);
     const nameFull = normalizeMatchTitle(name);
     const nameBase = stripTitleQualifiers(name) || nameFull;
     const artistToks = splitArtistTokens(artist);
@@ -1255,6 +1294,14 @@ function prioritizeOriginalSearchItems(items = [], query = '', extraArtistHint =
     if (inst) score -= 950;
     else if (explicitCover) score -= 600;
     else if (altVer) score -= 380;
+    if (suspectArtist) score -= 320;
+    if (mashup) score -= 320;
+    if (nestedBracket) score -= 260;
+
+    const cKey = nameBase && artistToks[0] ? `${nameBase}::${artistToks[0]}` : '';
+    if (!inst && !explicitCover && !altVer && !suspectArtist && !mashup && !nestedBracket && cKey && (consensusSources.get(cKey)?.size || 0) >= 2) {
+      score += 150;
+    }
 
     const selfNamedArtist = Boolean(
       titleScore > 0 && nameBase && artistToks.length === 1 && artistToks[0] === nameBase && artistToks[0].length >= 2
@@ -1332,10 +1379,12 @@ function scoreMatchedSongCandidate(
     }
   }
   if (!wantCover && COVER_EXPLICIT_RE.test(sNameRaw)) {
-    score -= 240;
+    return { score: -999, titleMatched: false };
   } else if (!wantLiveOrRemix && NON_ORIGINAL_EDITION_RE.test(sNameRaw)) {
-    score -= 140;
+    return { score: -999, titleMatched: false };
   }
+  if (!wantLiveOrRemix && NESTED_BRACKET_RE.test(sNameRaw)) score -= 240;
+  if (!wantLiveOrRemix && !/[+＋]/.test(wantName) && /[+＋]/.test(sNameRaw)) score -= 240;
   const wantTokens = splitArtistTokens(hintMeta?.artist || '');
   const candTokens = splitArtistTokens(artist);
   const candNormBase = stripTitleQualifiers(sNameRaw) || normalizeMatchTitle(sNameRaw);
@@ -1346,6 +1395,7 @@ function scoreMatchedSongCandidate(
     wantName && candNormBase && candTokens.length === 1 && candTokens[0] === candNormBase && candTokens[0].length >= 2
   );
   if (hasCjkSpamDot) score -= 240;
+  if (!wantLiveOrRemix && /^\s*dj\b|^dj[\u4e00-\u9fff]/i.test(String(artist || ''))) score -= 220;
   if (wantName && wantNormBase && candNormBase && candNormBase !== wantNormBase && wantTokens.length && candTokens.length > wantTokens.length) {
     // Reject cross-source clones that both mutate the song title ("告白气球 周同学") and tack on extra artists
     score -= 160;
@@ -1361,12 +1411,18 @@ function scoreMatchedSongCandidate(
   }
   const targetDur = Number(hintMeta?.duration) || 0;
   const sDur = Number(duration) || 0;
+  if (targetDur >= 90 && sDur > 15 && sDur < Math.max(65, Math.round(targetDur * 0.65))) {
+    // Never accept a 58s/78s snippet/clone in place of a full >=90s studio song
+    return { score: -999, titleMatched: false };
+  }
   if (targetDur > 20 && sDur > 20) {
     const diff = Math.abs(sDur - targetDur);
     if (diff <= 2) score += 65;
     else if (diff <= 5) score += 30;
     else if (diff > 20) score -= 90;
     else if (diff > 10) score -= 40;
+  } else if (targetDur >= 90 && sDur === 0) {
+    score -= 35;
   }
   if (!vip) score += 20;
   return { score: score - idx * 3, titleMatched };
@@ -1399,8 +1455,7 @@ async function resolveCrossSourceUrl(keyword, quality = '320k', signal, targetDu
   if (!q) return null;
 
   let cover = '';
-  const qLow = q.toLowerCase();
-  const wantLiveOrRemix = /live|remix|伴奏|inst|acoustic|demo/i.test(qLow);
+  const wantLiveOrRemix = NON_ORIGINAL_EDITION_RE.test(q) || INSTRUMENTAL_META_RE.test(q);
   const targetDur = Number(targetDuration) || Number(hintMeta?.duration) || 0;
   const effectiveHint = hintMeta ? { ...hintMeta, duration: targetDur } : targetDur > 0 ? { duration: targetDur } : null;
 
@@ -1437,7 +1492,7 @@ async function resolveCrossSourceUrl(keyword, quality = '320k', signal, targetDu
         artist: (Array.isArray(s.ar) ? s.ar : Array.isArray(s.artists) ? s.artists : [])
           .map((a) => a?.name || '')
           .filter(Boolean)
-          .join(' '),
+          .join(', '),
         album: s.al?.name || s.album?.name || '',
         duration: s.dt ? Math.round(Number(s.dt) / 1000) : 0,
         vip: Boolean(s.fee === 1 || s.fee === 4 || s.privilege?.fee === 1),
@@ -1447,10 +1502,12 @@ async function resolveCrossSourceUrl(keyword, quality = '320k', signal, targetDu
       id: String(entry.item?.id || ''),
       cover: https(entry.item?.al?.picUrl || entry.item?.album?.picUrl || ''),
       duration: entry.duration || null,
+      score: entry.score,
     }));
   }
 
-  if (!wyCands.length) {
+  // Only fall back to GD search if NetEase cloudsearch itself failed (never resurrect clones rejected above)
+  if (!ncmSearchRes?.ok && !wyCands.length) {
     const subGd163 = withBackendTimeout(signal, 1400);
     const gdList = await fetchGdSearch('163', q, 6, 0, subGd163.signal).catch(() => null).finally(() => subGd163.cleanup());
     wyCands = listScoredSongCandidates(
@@ -1462,13 +1519,16 @@ async function resolveCrossSourceUrl(keyword, quality = '320k', signal, targetDu
       id: bare(entry.item?.id),
       cover: entry.item?.cover || '',
       duration: entry.duration || null,
+      score: entry.score,
     }));
   }
 
   for (const cand of wyCands.slice(0, 2)) {
     if (!cand.id) continue;
+    if (hintMeta?.preferredTxMid && Number(cand.score) < 160) continue;
     cover = cover || cand.cover || '';
     const dur = cand.duration || targetDur;
+    if (targetDur >= 90 && dur > 15 && dur < Math.max(65, Math.round(targetDur * 0.65))) continue;
     if (!isNodeOpen('gd-api')) {
       const u1 = await fetchGdApiUrl('netease', cand.id, quality, signal, dur).catch(() => '');
       if (u1) return { url: u1, cover: cand.cover || cover, matchedId: cand.id, duration: cand.duration, backend: 'gd-api' };
@@ -1718,10 +1778,15 @@ async function fetchKgSongDirectInfo(hash, signal, hintMeta = null, quality = '3
       const expectedDur = Number(hintMeta?.duration) || meta.duration || 0;
       const wantInst = INSTRUMENTAL_META_RE.test(String(hintMeta?.name || ''));
       const metaIsInst = !wantInst && isInstrumentalTrack({ name: meta.name, album: meta.album, artist: meta.artist });
+      const directDurInvalid = expectedDur >= 90 && meta.duration > 15 && meta.duration < Math.max(65, Math.round(expectedDur * 0.65));
+      const wantEdition = NON_ORIGINAL_EDITION_RE.test(String(hintMeta?.name || ''));
+      const fileIsAltEdition = noCrossSource && !wantEdition && NON_ORIGINAL_EDITION_RE.test(String(d.fileName || d.songName || ''));
       const verifiedDirect =
         !metaIsInst &&
+        !fileIsAltEdition &&
+        !directDurInvalid &&
         isValidPlayableUrl(directUrl) &&
-        !(d.fail_process === 12 || (Number(d.privilege) === 10 && Number(d.fileSize) > 0 && Number(d.fileSize) < 680_000))
+        !(d.fail_process === 12 || ((Number(d.privilege) === 10 || Number(d.privilege) === 8) && Number(d.fileSize) > 0 && Number(d.fileSize) < 1_050_000))
           ? await verifyPlayableCandidateUrl(directUrl, signal, {
               expectedDuration: expectedDur,
               checkDirectSize: expectedDur >= 75,
@@ -1769,9 +1834,10 @@ async function fetchKgSongDirectInfo(hash, signal, hintMeta = null, quality = '3
     const expectedDur = Number(hintMeta?.duration) || meta.duration || 0;
     const wantInst = INSTRUMENTAL_META_RE.test(String(hintMeta?.name || ''));
     const metaIsInst = !wantInst && isInstrumentalTrack({ name: meta.name, album: meta.album, artist: meta.artist });
+    const minFullDur = expectedDur >= 90 ? Math.max(65, Math.round(expectedDur * 0.65)) : 48;
     const isTinyTrackerFile =
-      (Number(td?.fileSize) > 0 && Number(td?.fileSize) < 680_000 && expectedDur >= 75) ||
-      (Number(td?.timeLength) > 0 && Number(td?.timeLength) < 48 && expectedDur >= 75);
+      (Number(td?.fileSize) > 0 && Number(td?.fileSize) < 1_050_000 && expectedDur >= 75) ||
+      (Number(td?.timeLength) > 0 && Number(td?.timeLength) < minFullDur && expectedDur >= 75);
     const verifiedTracker =
       !metaIsInst &&
       isValidPlayableUrl(u) && !isTinyTrackerFile
@@ -2428,13 +2494,19 @@ async function resolveViaLx(env, origin, id, level, signal, startAt = 0, hintMet
   const { lxSrc: src, realId: songId } = unwrapMirroredId(id);
   if (!src) throw new Error('备用源不支持这个来源');
   const quality = LX_QUALITY[level] || 'flac';
+  const lxStartedAt = Date.now();
+  const minValidDur = Number(hintMeta?.duration) >= 90
+    ? Math.max(65, Math.round(Number(hintMeta.duration) * 0.65))
+    : 48;
+  const isDurationTooShort = (durVal) =>
+    Number(hintMeta?.duration) >= 90 && Number(durVal) > 15 && Number(durVal) < minValidDur;
 
   // For native QQ tracks (src === "tx") where song name & artist are known (e.g. QQ Charts),
-  // resolve via cross-source match first to avoid IP-bound qqmusic.qq.com 403 URLs and 10-node latency.
+  // resolve via cross-source match first on initial play (rotate=0) to avoid IP-bound vkeys.
   const preKeyword = [hintMeta?.name, hintMeta?.artist].filter(Boolean).join(' ').trim();
-  if (src === 'tx' && preKeyword) {
+  if (src === 'tx' && preKeyword && startAt === 0) {
     const matched = await resolveCrossSourceUrl(preKeyword, quality, signal, hintMeta?.duration, { ...hintMeta, preferredTxMid: songId }).catch(() => null);
-    if (matched?.url) {
+    if (matched?.url && !isDurationTooShort(matched.duration)) {
       const url = matched.url;
       const usedBackend = matched.backend || 'gd-api';
       return {
@@ -2528,6 +2600,7 @@ async function resolveViaLx(env, origin, id, level, signal, startAt = 0, hintMet
 
     const restHealthy = healthy.slice(firstWave.length);
     for (let i = 0; i < restHealthy.length; i += 3) {
+      if (Date.now() - lxStartedAt >= 8500) break;
       const wave = restHealthy.slice(i, i + 3);
       const rw = await raceHealthyBatch(wave, src, songId, quality, signal, hintMeta, baseIndexByName, {
         staggered: false,
@@ -2540,6 +2613,7 @@ async function resolveViaLx(env, origin, id, level, signal, startAt = 0, hintMet
   }
 
   for (const backend of cooling) {
+    if (Date.now() - lxStartedAt >= 9000) break;
     const t0 = Date.now();
     try {
       const url = await askLxBackend(backend, src, songId, quality, signal, hintMeta, { directOnly: true });
@@ -2605,6 +2679,30 @@ async function resolveViaLx(env, origin, id, level, signal, startAt = 0, hintMet
     }
   }
 
+  // On rotated retries (after short trial or user tap), prioritize gequbao direct studio source ahead of repeated clones
+  if (startAt > 0 && hintMeta?.name) {
+    const gqbFirst = await fetchGequbaoUrl(hintMeta.name, hintMeta.artist, signal, hintMeta).catch(() => null);
+    if (gqbFirst?.url) {
+      return {
+        id,
+        rawUrl: gqbFirst.url,
+        url: formatPlayableUrl(gqbFirst.url),
+        name: hintMeta?.name || null,
+        artist: hintMeta?.artist || null,
+        album: null,
+        cover: null,
+        source: 'LX',
+        level: 'exhigh',
+        levelLabel: 'MP3 · 歌曲宝公共源',
+        duration: Number(hintMeta?.duration) || null,
+        matchedId: gqbFirst.matchedId || null,
+        lyric: '',
+        via: 'lx',
+        backend: gqbFirst.backend || 'gequbao',
+      };
+    }
+  }
+
   // Final safety net for QQ / KuGou / NetEase VIP tracks when hintMeta (name + artist) is known:
   const keyword = [hintMeta?.name, hintMeta?.artist].filter(Boolean).join(' ').trim();
   if ((src === 'tx' || src === 'kg' || src === 'wy') && keyword) {
@@ -2614,7 +2712,7 @@ async function resolveViaLx(env, origin, id, level, signal, startAt = 0, hintMet
       excludeTxId: src === 'tx' ? songId : undefined,
       excludeKgId: src === 'kg' ? songId : undefined,
     }).catch(() => null);
-    if (matched?.url) {
+    if (matched?.url && !isDurationTooShort(matched.duration)) {
       const url = matched.url;
       const usedBackend = matched.backend || 'gd-api';
       return {
@@ -3155,11 +3253,41 @@ function extractOrigArtistFromItems(list = []) {
   return '';
 }
 
-async function supplementNeteaseOriginalSearch(keyword, items, limit, offset, signal) {
+async function fetchNeteaseCloudSearchItems(q, limit = 12, signal) {
+  const res = await fetch(
+    `https://music.163.com/api/cloudsearch/pc?s=${encodeURIComponent(q)}&type=1&limit=${limit}&offset=0`,
+    {
+      signal,
+      headers: {
+        referer: 'https://music.163.com/',
+        'user-agent': 'Mozilla/5.0',
+        ...CN_IP_HEADERS,
+        cookie: 'os=pc; appver=8.9.70; NMTID=00O',
+      },
+    }
+  ).catch(() => null);
+  if (!res?.ok) return null;
+  const cd = await res.json().catch(() => null);
+  const songs = Array.isArray(cd?.result?.songs) ? cd.result.songs : [];
+  if (!songs.length) return [];
+  return songs.map((it) => ({
+    id: it.id,
+    name: it.name || '未知歌曲',
+    artist: (Array.isArray(it.ar) ? it.ar : it.artists || []).map((a) => a.name ?? a).filter(Boolean).join(', ') || '未知艺术家',
+    album: it.al?.name || it.album?.name || '',
+    cover: https(it.al?.picUrl || it.album?.picUrl || ''),
+    duration: it.dt ? Math.round(Number(it.dt) / 1000) : (it.duration ? Math.round(Number(it.duration) / 1000) : null),
+    vip: Boolean(it.fee === 1 || it.fee === 4 || it.privilege?.fee === 1),
+    source: 'NetEase',
+  }));
+}
+
+async function supplementOriginalSearch(source, keyword, items, limit, offset, signal) {
   const list = Array.isArray(items) ? items : [];
   const q = String(keyword || '').trim();
   const wantInst = INSTRUMENTAL_META_RE.test(q);
   const wantAlt = NON_ORIGINAL_EDITION_RE.test(q);
+  const wantPlus = /[+＋]/.test(q);
   if (offset > 0 || wantInst || wantAlt) {
     return prioritizeOriginalSearchItems(list, q).slice(0, limit);
   }
@@ -3167,10 +3295,19 @@ async function supplementNeteaseOriginalSearch(keyword, items, limit, offset, si
     .split(/[\s\-—–|/,，、]+/)
     .map((t) => normalizeMatchTitle(t))
     .filter((t) => t.length >= 2);
-  const isCleanStudio = (it) =>
-    !isInstrumentalTrack(it) &&
-    !COVER_EXPLICIT_RE.test(String(it?.name || '')) &&
-    !NON_ORIGINAL_EDITION_RE.test(String(it?.name || ''));
+  const qNorm = normalizeMatchTitle(q);
+  const isCleanStudio = (it) => {
+    const nm = String(it?.name || '');
+    const ar = String(it?.artist || '');
+    return (
+      !isInstrumentalTrack(it) &&
+      !COVER_EXPLICIT_RE.test(nm) &&
+      !NON_ORIGINAL_EDITION_RE.test(nm) &&
+      !SUSPECT_COVER_ARTIST_RE.test(ar) &&
+      !NESTED_BRACKET_RE.test(nm) &&
+      (wantPlus || !/[+＋]/.test(nm))
+    );
+  };
   const origHint = extractOrigArtistFromItems(list);
   const effectiveArtistHints = qTerms.length >= 2 ? qTerms : origHint ? [normalizeMatchTitle(origHint)] : [];
   const matchesTitleAndArtist = (it) => {
@@ -3209,39 +3346,51 @@ async function supplementNeteaseOriginalSearch(keyword, items, limit, offset, si
     list.some((it) => artistsOverlap(q, it?.artist || '')) &&
     soloArtistTitles.size < 3;
 
-  const hasOriginalHit = artistCatalogBlackout
-    ? false
-    : effectiveArtistHints.length
-      ? list.some((it) => {
-          if (!matchesTitleAndArtist(it)) return false;
-          const full = normalizeMatchTitle(it?.name || '');
-          const base = stripTitleQualifiers(it?.name || '') || full;
-          const exactTitle = qTerms.length ? qTerms.some((qt) => base && base === qt) : true;
-          if (!exactTitle) return false;
-          if (qTerms.length >= 2) {
-            const rawArtist = String(it?.artist || '');
-            const aToks = splitArtistTokens(rawArtist);
-            if (/[\u4e00-\u9fff]\.\s*(?:[,\/，、]|$)/.test(rawArtist)) return false;
-            const distinctArtists = effectiveArtistHints
-              .map((ht) => normalizeMatchTitle(ht))
-              .filter((hn) => hn && hn !== base && hn !== full);
-            if (aToks.length > Math.max(1, distinctArtists.length)) return false;
-          }
-          return true;
-        })
-      : list.some(isCleanStudio);
+  const isExactCleanTrack = (it) => {
+    if (!matchesTitleAndArtist(it)) return false;
+    const full = normalizeMatchTitle(it?.name || '');
+    const base = stripTitleQualifiers(it?.name || '') || full;
+    const exactTitle = qTerms.length ? qTerms.some((qt) => base && base === qt) : true;
+    if (!exactTitle) return false;
+    if (Number(it?.duration) > 0 && Number(it?.duration) < 85) return false;
+    if (qTerms.length >= 2) {
+      const rawArtist = String(it?.artist || '');
+      const aToks = splitArtistTokens(rawArtist);
+      const distinctArtists = effectiveArtistHints
+        .map((ht) => normalizeMatchTitle(ht))
+        .filter((hn) => hn && hn !== base && hn !== full);
+      if (aToks.length > Math.max(1, distinctArtists.length)) return false;
+    }
+    return true;
+  };
+
+  const isNeteaseSingleTitleUnverified =
+    source === '163' &&
+    qTerms.length === 1 &&
+    !origHint &&
+    !list.some((it) => artistsOverlap(q, it?.artist || '')) &&
+    !(list[0] && isExactCleanTrack(list[0]) && Boolean(list[0].vip) && normalizeMatchTitle(stripTitleQualifiers(list[0]?.name || '')) === qNorm);
+
+  const hasOriginalHit = artistCatalogBlackout || isNeteaseSingleTitleUnverified ? false : list.some(isExactCleanTrack);
   if (hasOriginalHit) {
     return prioritizeOriginalSearchItems(list, q, origHint).slice(0, limit);
   }
 
   const crossQ = qTerms.length < 2 && origHint ? `${q} ${origHint}` : q;
   const sub = withBackendTimeout(signal, 1800);
-  const [qqExtra, kgExtra] = await Promise.all([
-    fetchQqSearchDirect(crossQ, 12, 0, sub.signal).catch(() => null),
-    fetchKgSearchDirect(crossQ, 12, 0, sub.signal).catch(() => null),
-  ]).finally(() => sub.cleanup());
+  const tasks = [];
+  if (source !== 'qq') tasks.push(fetchQqSearchDirect(crossQ, 12, 0, sub.signal).catch(() => null));
+  if (source !== 'kg') tasks.push(fetchKgSearchDirect(crossQ, 12, 0, sub.signal).catch(() => null));
+  if (source !== '163') {
+    tasks.push(
+      (source === 'qq' ? fetchQqSearchDirect(crossQ, 8, 0, sub.signal) : fetchKgSearchDirect(crossQ, 8, 0, sub.signal)).catch(() => null)
+    );
+    tasks.push(fetchNeteaseCloudSearchItems(crossQ, 8, sub.signal).catch(() => null));
+  }
+  const batches = await Promise.all(tasks).finally(() => sub.cleanup());
+  const rawExtras = batches.flatMap((b) => (Array.isArray(b) ? b : []));
 
-  const extras = [...(Array.isArray(qqExtra) ? qqExtra : []), ...(Array.isArray(kgExtra) ? kgExtra : [])].filter((it) =>
+  const extras = rawExtras.filter((it) =>
     artistCatalogBlackout
       ? isCleanStudio(it) && artistsOverlap(q, splitArtistTokens(it?.artist || '')[0] || '')
       : matchesTitleAndArtist(it)
@@ -3252,6 +3401,10 @@ async function supplementNeteaseOriginalSearch(keyword, items, limit, offset, si
   const seen = new Set(list.map((it) => String(it?.id || '')));
   const merged = [...extras.filter((it) => !seen.has(String(it?.id || ''))), ...list];
   return prioritizeOriginalSearchItems(merged, q, origHint).slice(0, limit);
+}
+
+async function supplementNeteaseOriginalSearch(keyword, items, limit, offset, signal) {
+  return supplementOriginalSearch('163', keyword, items, limit, offset, signal);
 }
 
 async function search(env, q, source, { limit = 30, offset = 0, via = '' } = {}, signal) {
@@ -3290,6 +3443,8 @@ async function search(env, q, source, { limit = 30, offset = 0, via = '' } = {},
                   if (hit) {
                     if (!m.cover && hit.cover) m.cover = hit.cover;
                     if (!m.duration && hit.duration) m.duration = hit.duration;
+                    if (!m.album && hit.album) m.album = hit.album;
+                    if (m.vip === undefined && hit.vip !== undefined) m.vip = hit.vip;
                   }
                 }
               }
@@ -3324,7 +3479,7 @@ async function search(env, q, source, { limit = 30, offset = 0, via = '' } = {},
       if (lastErr) throw lastErr;
       return [];
     });
-    return prioritizeOriginalSearchItems(raw, q);
+    return await supplementOriginalSearch('qq', q, raw, limit, offset, signal);
   }
 
   if (source === 'kg') {
@@ -3379,7 +3534,7 @@ async function search(env, q, source, { limit = 30, offset = 0, via = '' } = {},
       if (lastErr) throw lastErr;
       return [];
     });
-    return prioritizeOriginalSearchItems(raw, q);
+    return await supplementOriginalSearch('kg', q, raw, limit, offset, signal);
   }
 
   if (via === 'lx') {
@@ -3475,13 +3630,15 @@ async function assertFullPrimaryTrack(normalized, signal, hintMeta) {
   if (
     hintMeta?.name &&
     !wantInst &&
-    isInstrumentalTrack({ name: normalized?.name, album: normalized?.album, artist: normalized?.artist })
+    (isInstrumentalTrack({ name: normalized?.name, album: normalized?.album, artist: normalized?.artist }) ||
+      isInstrumentalLyric(normalized?.lyric))
   ) {
     throw new Error('上游返回纯音乐或伴奏版本');
   }
   const expectedDur = Number(hintMeta?.duration) || Number(normalized?.duration) || 0;
   const returnedDur = Number(normalized?.duration) || 0;
-  if (expectedDur >= 75 && returnedDur > 0 && returnedDur < 48) {
+  const minFullDur = expectedDur >= 90 ? Math.max(65, Math.round(expectedDur * 0.65)) : 48;
+  if (expectedDur >= 75 && returnedDur > 0 && returnedDur < minFullDur) {
     throw new Error('仅返回试听片段');
   }
   if (expectedDur >= 75 && normalized?.rawUrl) {
@@ -3592,25 +3749,31 @@ async function song(env, origin, id, level, signal, hintMeta = null) {
   if (!t?.url || t.freeTrialInfo) {
     throw new Error(t?.freeTrialInfo ? '网易云仅返回试听片段' : '未找到可播放音源');
   }
+  const expectedDur = Number(hintMeta?.duration) || (t.time ? Math.round(Number(t.time) / 1000) : 0);
   const verifiedUrl = await verifyPlayableCandidateUrl(String(t.url), signal, {
-    expectedDuration: Number(hintMeta?.duration) || (t.time ? Math.round(Number(t.time) / 1000) : 0),
+    expectedDuration: expectedDur,
     checkDirectSize: Number(hintMeta?.duration) >= 75,
   });
   if (!verifiedUrl) throw new Error('网易云返回的音源地址无效');
-  return {
-    id: t.id,
-    rawUrl: verifiedUrl,
-    url: formatPlayableUrl(verifiedUrl),
-    name: t.name || null,
-    artist: t.artist || null,
-    album: t.album || null,
-    cover: https(t.picUrl) || null,
-    source: 'NetEase',
-    requestedLevel: requested,
-    level: t.level || requested,
-    br: t.br || null,
-    lyric: '',
-  };
+  return await assertFullPrimaryTrack(
+    {
+      id: t.id,
+      rawUrl: verifiedUrl,
+      url: formatPlayableUrl(verifiedUrl),
+      name: t.name || null,
+      artist: t.artist || null,
+      album: t.album || null,
+      cover: https(t.picUrl) || null,
+      source: 'NetEase',
+      requestedLevel: requested,
+      level: t.level || requested,
+      br: t.br || null,
+      duration: t.time ? Math.round(Number(t.time) / 1000) : null,
+      lyric: '',
+    },
+    signal,
+    hintMeta
+  );
 }
 
 /* ---------------------------------- lyric ----------------------------------- */
@@ -3697,18 +3860,18 @@ async function fetchCrossSourceBilingualLyric(name, artist, durationSec = 0, sig
             const f = {
               id: String(sg.id || ''),
               name: sg.name || '',
-              artist: (Array.isArray(sg.ar) ? sg.ar.map((a) => a.name) : []).filter(Boolean).join(' '),
+              artist: (Array.isArray(sg.ar) ? sg.ar.map((a) => a.name) : []).filter(Boolean).join(', '),
               duration: sg.dt ? Math.round(Number(sg.dt) / 1000) : 0,
             };
             const { score, titleMatched } = scoreMatchedSongCandidate(f, lyricHint, idx);
             return { sg, score, titleMatched };
           })
-          .filter((x) => !name || x.titleMatched);
+          .filter((x) => (!name || x.titleMatched) && x.score >= 30);
         scored.sort((a, b) => b.score - a.score);
         for (const item of scored.slice(0, 2)) {
           if (!item?.sg?.id) continue;
           const wyLyric = await fetch163LyricDirect(String(item.sg.id), signal).catch(() => null);
-          if (wyLyric?.lrc && (wyLyric.tlrc || /[\u4e00-\u9fff]/.test(wyLyric.lrc))) {
+          if (wyLyric?.lrc && !isInstrumentalLyric(wyLyric.lrc) && (wyLyric.tlrc || /[\u4e00-\u9fff]/.test(wyLyric.lrc))) {
             return wyLyric;
           }
         }
@@ -3894,33 +4057,77 @@ async function fetch163LyricDirect(songId, signal) {
   return null;
 }
 
-async function lyric(env, origin, id, signal, { via = '', hintMeta = null } = {}) {
-  const { realSource: src, realId: songId, mirrored } = unwrapMirroredId(id);
+async function fetchCrossSourceStudioLyric(name, artist, durationSec = 0, signal) {
+  const q = [name, artist].filter(Boolean).join(' ').trim();
+  if (!q) return null;
+  const hint = { name, artist, duration: Number(durationSec) || 0 };
+  const qqHits = await fetchQqSearchDirect(q, 5, 0, signal).catch(() => null);
+  const pickedQq = pickScoredSongCandidate(qqHits || [], hint, (it) => it)?.item;
+  if (pickedQq?.id) {
+    const qLyr = await fetchQqLyricDirect(bare(pickedQq.id), signal).catch(() => null);
+    if (qLyr?.lrc && !isInstrumentalLyric(qLyr.lrc)) return qLyr;
+  }
+  const kgHits = await fetchKgSearchDirect(q, 5, 0, signal).catch(() => null);
+  const pickedKg = pickScoredSongCandidate(kgHits || [], hint, (it) => it)?.item;
+  if (pickedKg?.id) {
+    const kLyr = await fetchKgLyricDirect(bare(pickedKg.id), signal, hint).catch(() => null);
+    if (kLyr?.lrc && !isInstrumentalLyric(kLyr.lrc)) return kLyr;
+  }
+  return await fetchCrossSourceBilingualLyric(name, artist, durationSec, signal).catch(() => null);
+}
 
-  if (src === 'qq') {
-    const direct = await fetchQqLyricDirect(songId, signal).catch(() => null);
-    if (direct?.lrc) return direct;
-    const gd = await fetchGdLyric('qq', songId, signal).catch(() => null);
-    if (gd?.lrc) return gd;
-    const th = await fetchTuneHubLyric('qq', songId, signal).catch(() => null);
-    if (th?.lrc) return th;
-    if (via !== 'lx' && env?.MUSIC_API_KEY) {
-      const s = await song(env, origin, id, 'lossless', signal).catch(() => null);
-      if (s?.lyric) return { lrc: s.lyric, tlrc: '', rlrc: '' };
+async function lyric(env, origin, id, signal, { via = '', hintMeta = null } = {}) {
+  const wantInst = INSTRUMENTAL_META_RE.test(String(hintMeta?.name || ''));
+  if (String(id).startsWith('gqb:')) {
+    if (hintMeta?.name) {
+      const studioLyr = await fetchCrossSourceStudioLyric(hintMeta.name, hintMeta.artist, hintMeta.duration, signal);
+      if (studioLyr?.lrc) return studioLyr;
     }
     return { lrc: '', tlrc: '', rlrc: '' };
   }
 
+  const { realSource: src, realId: songId, mirrored } = unwrapMirroredId(id);
+
+  const rejectBogusInst = async (resObj) => {
+    if (resObj?.lrc && !wantInst && isInstrumentalLyric(resObj.lrc) && hintMeta?.name) {
+      const alt = await fetchCrossSourceStudioLyric(hintMeta.name, hintMeta.artist, hintMeta.duration, signal);
+      if (alt?.lrc) return alt;
+    }
+    return resObj;
+  };
+
+  if (src === 'qq') {
+    const direct = await fetchQqLyricDirect(songId, signal).catch(() => null);
+    if (direct?.lrc && (wantInst || !isInstrumentalLyric(direct.lrc))) return direct;
+    const gd = await fetchGdLyric('qq', songId, signal).catch(() => null);
+    if (gd?.lrc && (wantInst || !isInstrumentalLyric(gd.lrc))) return gd;
+    const th = await fetchTuneHubLyric('qq', songId, signal).catch(() => null);
+    if (th?.lrc && (wantInst || !isInstrumentalLyric(th.lrc))) return th;
+    if (via !== 'lx' && env?.MUSIC_API_KEY) {
+      const s = await song(env, origin, id, 'lossless', signal).catch(() => null);
+      if (s?.lyric && (wantInst || !isInstrumentalLyric(s.lyric))) return { lrc: s.lyric, tlrc: '', rlrc: '' };
+    }
+    if (hintMeta?.name) {
+      const alt = await fetchCrossSourceStudioLyric(hintMeta.name, hintMeta.artist, hintMeta.duration, signal);
+      if (alt?.lrc) return alt;
+    }
+    return direct || gd || th || { lrc: '', tlrc: '', rlrc: '' };
+  }
+
   if (src === 'kg') {
     const direct = await fetchKgLyricDirect(songId, signal, hintMeta).catch(() => null);
-    if (direct?.lrc) return direct;
+    if (direct?.lrc && (wantInst || !isInstrumentalLyric(direct.lrc))) return direct;
     const gd = await fetchGdLyric('kg', songId, signal).catch(() => null);
-    if (gd?.lrc) {
+    if (gd?.lrc && (wantInst || !isInstrumentalLyric(gd.lrc))) {
       if (hintMeta?.name && isEnglishOrForeignMonolingualLrc(gd.lrc, gd.tlrc)) {
         const bi = await fetchCrossSourceBilingualLyric(hintMeta.name, hintMeta.artist, hintMeta.duration, signal).catch(() => null);
         if (bi?.lrc) return bi;
       }
       return gd;
+    }
+    if ((direct?.lrc || gd?.lrc) && hintMeta?.name) {
+      const studio = await fetchCrossSourceStudioLyric(hintMeta.name, hintMeta.artist, hintMeta.duration, signal);
+      if (studio?.lrc) return studio;
     }
     if (hintMeta?.name) {
       const bi = await fetchCrossSourceBilingualLyric(hintMeta.name, hintMeta.artist, hintMeta.duration, signal).catch(() => null);
@@ -3928,26 +4135,26 @@ async function lyric(env, origin, id, signal, { via = '', hintMeta = null } = {}
     }
     if (via !== 'lx' && !mirrored && env?.MUSIC_API_KEY) {
       const s = await song(env, origin, id, 'lossless', signal).catch(() => null);
-      if (s?.lyric) return { lrc: s.lyric, tlrc: '', rlrc: '' };
+      if (s?.lyric && (wantInst || !isInstrumentalLyric(s.lyric))) return { lrc: s.lyric, tlrc: '', rlrc: '' };
     }
-    return { lrc: '', tlrc: '', rlrc: '' };
+    return direct || gd || { lrc: '', tlrc: '', rlrc: '' };
   }
 
   // NetEase (163) or `qq:wy_<id>` mirrored track
   if (via === 'lx' || mirrored) {
     const direct = await fetch163LyricDirect(songId, signal);
-    if (direct) return direct;
+    if (direct) return await rejectBogusInst(direct);
     return { lrc: '', tlrc: '', rlrc: '' };
   }
 
   try {
     const d = await getJson(env, '/163_lyric', { id: songId }, signal);
     const data = d.data || {};
-    return { lrc: data.lrc || '', tlrc: data.tlyric || '', rlrc: data.romalrc || '' };
+    return await rejectBogusInst({ lrc: data.lrc || '', tlrc: data.tlyric || '', rlrc: data.romalrc || '' });
   } catch (primaryErr) {
     if (primaryErr?.name === 'AbortError') throw primaryErr;
     const direct = await fetch163LyricDirect(songId, signal);
-    if (direct) return direct;
+    if (direct) return await rejectBogusInst(direct);
     throw primaryErr;
   }
 }
@@ -5352,7 +5559,12 @@ export async function onRequest(context) {
 
       if (q.get('fresh') !== '1') {
         const hit = await readLyricCache(env, id);
-        if (hit && !(String(id).startsWith('kg:') && isEnglishOrForeignMonolingualLrc(hit.lrc, hit.tlrc))) {
+        const wantInst = INSTRUMENTAL_META_RE.test(String(hintMeta?.name || ''));
+        if (
+          hit &&
+          (wantInst || !isInstrumentalLyric(hit.lrc)) &&
+          !(String(id).startsWith('kg:') && isEnglishOrForeignMonolingualLrc(hit.lrc, hit.tlrc))
+        ) {
           return json({ ok: true, ...hit }, 200, { 'cache-control': 'private, max-age=86400' });
         }
       }

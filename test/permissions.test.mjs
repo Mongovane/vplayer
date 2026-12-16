@@ -2157,15 +2157,15 @@ await test("v180 regressions: custom-domain R2 relative URLs, strict cross-sourc
     readFile("public/styles/vane.css", "utf8"),
     readFile("functions/api/_members.js", "utf8"),
   ]);
-  assert.match(indexHtml, /data-app-version="v183"/);
+  assert.match(indexHtml, /data-app-version="v184"/);
   assert.match(bootJs, /hasGateUrlHint/);
-  assert.match(bootJs, /var VER = 'v183'/);
-  assert.match(swJs, /vplayer-runtime-v183/);
+  assert.match(bootJs, /var VER = 'v184'/);
+  assert.match(swJs, /vplayer-runtime-v184/);
   assert.match(swJs, /vplayer-covers-v4/);
   assert.match(engineJs, /const WANT_ANALYSER = false/);
   assert.match(engineJs, /isShortTrialClip/);
-  assert.match(mainJs, /APP_BUILD_VER = 'V183'/);
-  assert.match(mainJs, /\/sw\.js\?v=v183/);
+  assert.match(mainJs, /APP_BUILD_VER = 'V184'/);
+  assert.match(mainJs, /\/sw\.js\?v=v184/);
   assert.match(mainJs, /syncCoversAcrossLists/);
   assert.match(mainJs, /scheduleSaveSession/);
   assert.match(mainJs, /needsPreGateWait/);
@@ -2594,6 +2594,176 @@ await test("v183 original-vocal search/VIP priority & word-level YRC/weighted ly
   } finally {
     __test.clearLxHealth();
     globalThis.fetch = realFetch3;
+  }
+});
+
+await test("v184 unified multi-platform original search, clone/instrumental defense, rotated gequbao & lyric healing", async () => {
+  const realFetch4 = globalThis.fetch;
+  const st4 = freshState();
+  let gd163Called = false;
+
+  globalThis.fetch = async (input, init = {}) => {
+    const u = String(input?.url ?? input);
+    const hdrs = init?.headers || {};
+    if (u.includes("api.chksz.com/api/qq_music") && u.includes("mid=004Uln1G2Aunqw")) {
+      return new Response(JSON.stringify({
+        code: 200,
+        data: {
+          mid: "004Uln1G2Aunqw",
+          name: "春娇与志明",
+          singer: "街道办GDC, 欧阳耀莹",
+          interval: "03:24",
+          format: "flac",
+          url: "https://fake.primary.example/inst-guaji.mp3",
+          lrc: "[00:00.00] 编曲 : 呱唧\n[00:01.00] 纯音乐，请欣赏",
+        },
+      }), { status: 200 });
+    }
+    if (u.includes("api.chksz.com/api/qq_music") && u.includes(encodeURIComponent("夜曲"))) {
+      return new Response(JSON.stringify({
+        code: 200,
+        list: [
+          { mid: "000q2p8k15tUXb", name: "夜曲 (Live)", singer: "周杰伦", album: "2007世界巡回演唱会" },
+        ],
+      }), { status: 200 });
+    }
+    if (u.includes("music.163.com/api/cloudsearch/pc") && u.includes(encodeURIComponent("春娇与志明"))) {
+      return new Response(JSON.stringify({
+        code: 200,
+        result: {
+          songs: [
+            { id: 3470424735, name: "春娇与志明（有个女仔令我思想变得大个）", ar: [{ name: "DJ冷冰冰" }], al: { name: "" }, dt: 98000, fee: 0 },
+            { id: 1299889486, name: "戒不掉（原声版）", ar: [{ name: "欧阳耀莹" }], al: { name: "" }, dt: 187000, fee: 1 },
+            { id: 3384855080, name: "春娇与志明(正式版）", ar: [{ name: "街道办GDC/欧阳耀莹." }], al: { name: "你不是余春娇我也不是张志明" }, dt: 78000, fee: 0 },
+            { id: 3365866164, name: "春娇与志明（罗生门（原版）", ar: [{ name: "街道办GDC/欧阳耀莹." }, { name: "沈幼楚" }], al: { name: "春娇与志明" }, dt: 58000, fee: 0 },
+          ],
+        },
+      }), { status: 200 });
+    }
+    if (u.includes("music-api.gdstudio.xyz") && u.includes("types=search") && u.includes("netease")) {
+      gd163Called = true;
+      return new Response(JSON.stringify([
+        { id: 3384855080, name: "春娇与志明(正式版）", artist: ["街道办GDC", "欧阳耀莹."], album: "" },
+      ]), { status: 200 });
+    }
+    if (u.includes("music.163.com/api/cloudsearch/pc") && u.includes(encodeURIComponent("夜曲"))) {
+      return new Response(JSON.stringify({
+        code: 200,
+        result: {
+          songs: [
+            { id: 185813, name: "夜曲", ar: [{ name: "周杰伦" }], al: { name: "十一月的萧邦" }, dt: 226000, fee: 1 },
+          ],
+        },
+      }), { status: 200 });
+    }
+    if (u.includes("u.y.qq.com/cgi-bin/musicu.fcg")) {
+      return new Response(JSON.stringify({
+        req_0: {
+          data: {
+            body: {
+              song: {
+                list: [
+                  { mid: "004Uln1G2Aunqw", name: "春娇与志明", singer: [{ name: "街道办GDC" }, { name: "欧阳耀莹" }], album: { name: "春娇与志明" }, interval: 204, pay: { pay_play: 1 } },
+                  { mid: "001zMQr71F1Qo8", name: "夜曲", singer: [{ name: "周杰伦" }], album: { name: "十一月的萧邦" }, interval: 226, pay: { pay_play: 1 } },
+                ],
+              },
+            },
+          },
+        },
+      }), { status: 200 });
+    }
+    if (u.includes("mobilecdn.kugou.com/api/v3/search/song")) {
+      return new Response(JSON.stringify({
+        data: {
+          info: [
+            { hash: "E84947402A5E0952FA067566C10264CB", songname: "春娇与志明", singername: "街道办GDC、欧阳耀莹", album_name: "春娇与志明", duration: 204, privilege: 10 },
+            { hash: "16C8AB298231370293D16BCF9E5FF9B6", songname: "夜曲", singername: "周杰伦", album_name: "十一月的萧邦", duration: 226, privilege: 10 },
+          ],
+        },
+      }), { status: 200 });
+    }
+    if (u.includes("c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg") && u.includes("004Uln1G2Aunqw")) {
+      return new Response(JSON.stringify({
+        lyric: Buffer.from("[00:02.10]词：街道办GDC\n[00:22.97]有个她叫余春娇", "utf8").toString("base64"),
+      }), { status: 200 });
+    }
+    if (u.startsWith("https://www.gequbao.com/s/")) {
+      return new Response(`<a href="/music/5903" title="春娇与志明 - 街道办GDC&欧阳耀莹">hit</a>`, { status: 200 });
+    }
+    if (u === "https://www.gequbao.com/music/5903") {
+      return new Response(`<script>{"play_id":"NTkwMw=="}</script>`, { status: 200, headers: { "set-cookie": "SESS=gqb5903; path=/" } });
+    }
+    if (u === "https://www.gequbao.com/member/common-play-url") {
+      return new Response(JSON.stringify({ code: 1, data: { url: "https://cdn.gequbao.example/chunjiao-204s.mp3" } }), { status: 200 });
+    }
+    if (u === "https://cdn.gequbao.example/chunjiao-204s.mp3") {
+      return new Response(new Uint8Array(16), { status: 206, headers: { "content-type": "audio/mpeg", "content-range": "bytes 0-15/3264000" } });
+    }
+    return new Response("not found", { status: 404 });
+  };
+
+  try {
+    // 1. Default 163 search for single title "春娇与志明" supplements QQ+KuGou consensus original to #1
+    const wyChun = await call(st4, `search?q=${encodeURIComponent("春娇与志明")}&source=163`, { token: "member-token" });
+    assert.equal(wyChun.status, 200, JSON.stringify(wyChun.json));
+    assert.equal(wyChun.json.items[0].name, "春娇与志明");
+    assert.match(wyChun.json.items[0].artist, /街道办GDC/);
+
+    // 2. QQ search for "夜曲" when primary only returned Live pulls studio original "夜曲 - 周杰伦" to #1
+    const qqNocturne = await call(st4, `search?q=${encodeURIComponent("夜曲")}&source=qq`, { token: "member-token" });
+    assert.equal(qqNocturne.status, 200, JSON.stringify(qqNocturne.json));
+    assert.equal(qqNocturne.json.items[0].name, "夜曲");
+    assert.equal(qqNocturne.json.items[0].artist, "周杰伦");
+
+    // 3. Primary returning "纯音乐，请欣赏" + rejected 58s/78s clones must fail through to gequbao (never resurrect via gd-api search)
+    const qqPlay = await call(
+      st4,
+      `song?id=qq:004Uln1G2Aunqw&fresh=1&name=${encodeURIComponent("春娇与志明")}&artist=${encodeURIComponent("街道办GDC, 欧阳耀莹")}&duration=204&vip=1`,
+      { token: "member-token" }
+    );
+    assert.equal(qqPlay.status, 200, JSON.stringify(qqPlay.json));
+    assert.equal(gd163Called, false, "must never resurrect rejected NCM clones via duration-less gdSearch");
+    assert.equal(qqPlay.json.song.backend, "gequbao");
+    assert.equal(qqPlay.json.song.matchedId, "gqb:5903");
+
+    // 4. Rotated retry (rotate=1, via=lx) goes straight to gequbao studio stream
+    const rotated = await call(
+      st4,
+      `song?id=kg:E84947402A5E0952FA067566C10264CB&via=lx&rotate=1&fresh=1&name=${encodeURIComponent("春娇与志明")}&artist=${encodeURIComponent("街道办GDC")}&duration=204&vip=1`,
+      { token: "member-token" }
+    );
+    assert.equal(rotated.status, 200, JSON.stringify(rotated.json));
+    assert.equal(rotated.json.song.backend, "gequbao");
+
+    // 5. gqb:5903 lyric lookup resolves studio lyrics cleanly via hintMeta
+    const gqbLyric = await call(
+      st4,
+      `lyric?id=gqb:5903&name=${encodeURIComponent("春娇与志明")}&artist=${encodeURIComponent("街道办GDC, 欧阳耀莹")}&duration=204`,
+      { token: "member-token" }
+    );
+    assert.equal(gqbLyric.status, 200, JSON.stringify(gqbLyric.json));
+    assert.match(gqbLyric.json.lrc || "", /有个她叫余春娇/);
+
+    // 6. Cross-source matcher never accepts DJ/Live editions ("(DJ耀仔版)", "(2019地表最强世界巡回演唱会)") as studio stand-ins
+    assert.equal(
+      __test.pickScoredSongCandidate(
+        [{ id: "kg:83C2", name: "春娇与志明 (DJ耀仔版)", artist: "街道办GDC、欧阳耀莹", duration: 210 }],
+        { name: "春娇与志明", artist: "街道办GDC, 欧阳耀莹", duration: 204 },
+        (it) => it
+      ),
+      null
+    );
+    assert.equal(
+      __test.pickScoredSongCandidate(
+        [{ id: "kg:5DDD", name: "夜曲 (2019地表最强世界巡回演唱会)", artist: "周杰伦", duration: 225 }],
+        { name: "夜曲", artist: "周杰伦", duration: 226 },
+        (it) => it
+      ),
+      null
+    );
+  } finally {
+    __test.clearLxHealth();
+    globalThis.fetch = realFetch4;
   }
 });
 

@@ -317,7 +317,7 @@ export function song(id, level, signal, resolver, rotate, meta) {
       duration: meta?.duration ? String(Math.round(Number(meta.duration))) : undefined,
       vip: meta?.vip ? '1' : undefined,
     },
-    { signal, tries: 1, timeout: 22000 }
+    { signal, tries: 1, timeout: (via === 'lx' || Number(rotate) > 0) ? 30000 : 22000 }
   ).then((b) => {
     const s = b.song;
     // A url that points back at our own /api/ has to carry the token in the
@@ -426,15 +426,28 @@ function needsChineseTrans(parsed) {
   return latin >= Math.ceil(contentLines.length * 0.5) && cjk < Math.ceil(contentLines.length * 0.2);
 }
 
+function isInstrumentalOnlyLyrics(parsed, trackName = '') {
+  if (!Array.isArray(parsed) || !parsed.length) return false;
+  if (/纯音乐|伴奏|inst|piano|guitar|轻音乐|bgm/i.test(String(trackName || ''))) return false;
+  const contentLines = parsed.filter(
+    (l) => l.words && !/^(?:作词|作曲|编曲|混音|制作人|母带|出品|发行|未经.*许可|by|offset)\s*[:：]/i.test(l.words)
+  );
+  return (
+    contentLines.length <= 4 &&
+    contentLines.some((l) => /(?:没有填词的纯音乐|此歌曲为没有填词|纯音乐[，,\s]*请(?:您)?欣赏)/i.test(l.words))
+  );
+}
+
 export async function lyrics(id, meta) {
   if (String(id).startsWith('local:')) return [];
 
   const effectiveId = meta?.matchedId ? String(meta.matchedId) : String(id);
   const key = `ly2:${effectiveId}`;
   const cached = await cacheGet('lyrics', key);
-  if (cached?.length && !needsChineseTrans(cached)) return cached;
+  const cachedBogusInst = isInstrumentalOnlyLyrics(cached, meta?.name);
+  if (cached?.length && !needsChineseTrans(cached) && !cachedBogusInst) return cached;
 
-  let primaryParsed = cached?.length ? cached : [];
+  let primaryParsed = cached?.length && !cachedBogusInst ? cached : [];
 
   // If audio was resolved via a cross-source match (meta.matchedId), fetch lyrics
   // for that exact matched recording first so intro length and timestamps align.
@@ -443,12 +456,13 @@ export async function lyrics(id, meta) {
       const body = await call('lyric', {
         id: meta.matchedId,
         via: activeResolver() === 'lx' ? 'lx' : undefined,
+        fresh: cachedBogusInst ? '1' : undefined,
         name: meta?.name || undefined,
         artist: meta?.artist || undefined,
         duration: meta?.duration ? String(Math.round(Number(meta.duration))) : undefined,
       });
       const parsed = parseLyrics(body.lrc, body.tlrc, body.rlrc);
-      if (parsed.length) {
+      if (parsed.length && !isInstrumentalOnlyLyrics(parsed, meta?.name)) {
         if (!needsChineseTrans(parsed)) {
           cachePut('lyrics', key, parsed);
           return parsed;
@@ -464,12 +478,13 @@ export async function lyrics(id, meta) {
       const body = await call('lyric', {
         id,
         via: activeResolver() === 'lx' ? 'lx' : undefined,
+        fresh: cachedBogusInst ? '1' : undefined,
         name: meta?.name || undefined,
         artist: meta?.artist || undefined,
         duration: meta?.duration ? String(Math.round(Number(meta.duration))) : undefined,
       });
       const parsed = parseLyrics(body.lrc, body.tlrc, body.rlrc);
-      if (parsed.length) {
+      if (parsed.length && !isInstrumentalOnlyLyrics(parsed, meta?.name)) {
         if (!needsChineseTrans(parsed)) {
           cachePut('lyrics', key, parsed);
           return parsed;

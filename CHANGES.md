@@ -1,3 +1,16 @@
+# v184 · 三平台搜索原唱统一置顶、屏蔽 58s/78s 假原版与纯音乐误判、加速并保障歌曲宝兜底可达
+
+1. **彻底根治“假原版 / 纯音乐 / 试听截断”抢占播放（`functions/api/[[path]].js`、`public/src/api.js`、`public/src/engine.js`、`public/src/main.js`）**：
+   - 新增 `isInstrumentalLyric()` 检测：主源 `/qq_music` 或缓存歌词若对非纯音乐曲目仅返回 `编曲：xx / 纯音乐，请欣赏`，在 `assertFullPrimaryTrack()` 与 `/api/lyric`、`api.js` 客户端缓存层直接判废并切走真实原唱线路。
+   - 封堵 `resolveCrossSourceUrl()` 漏洞：此前网易云搜不到正版时回退 `fetchGdSearch('163')` 因缺失时长字段，导致 `春娇与志明(正式版）`（`78s`）与 `春娇与志明（罗生门（原版）`（`58s`、`编曲：呱唧`）绕过时长筛选劫持 QQ/酷狗 原唱。现严禁在 `cloudsearch` 已成功且故意淘汰杂牌后回退无时长 `gdSearch`，并对 `>=90s` 曲目一票硬拒 `<65%` 时长的残缺克隆、`（原版）` / `正式版` / `电台版`、嵌套未闭合括号与 `+` 串烧。
+   - 收紧酷狗与主源试听阈值：将 `assertFullPrimaryTrack()` 与 `fetchKgSongDirectInfo()` 试听拦截从 `<48s / 680KB` 升级至 `< max(65s, 65%预期时长) / 1.05MB`，拦住 `57s~60s` 假完本与试听流。
+   - 确保兜底源**歌曲宝（`gequbao.com`）**稳定生效：`resolveViaLx()` 增加 `8.5s` 节点波次时间熔断（防止死节点拖满客户端 `22s` 超时前根本跑不到 Layer 3），将 `api.song` 备用超延提升至 `30s`；在出现短试听重切或用户点击「点这里换线试试（`rotate >= 1`）」时跳过旧克隆直接优先尝试歌曲宝并同步刷新正确歌词（同时清理 `engine.js` `isShortTrialClip` 原先无 `rotate` 重复撞同一缓存的无效重试）。
+2. **网易 / QQ / 酷狗三端搜索统一“真原唱置顶”（`functions/api/[[path]].js`）**：
+   - 将原唱补全推广为三平台统一的 `supplementOriginalSearch()`：网易搜单一歌名如「春娇与志明」或 QQ/酷狗主搜只返回 `Live` / DJ 杂牌时，自动跨端比对并合入跨平台共识的原唱录音室曲目（`prioritizeOriginalSearchItems()` 新增跨平台 `(歌名, 原唱)` 共识加分与 `DJxxx` / `+` 串烧重罚），保证无论停在哪个搜歌标签页，真原唱都在首位。
+3. **版本升级至 `v184`（`public/sw.js`、`public/index.html`、`public/src/boot-ios.js`、`public/src/main.js`）**。
+
+---
+
 # v183 · 搜索/VIP 原唱人声优先、YRC 逐字流金歌词同步、INVITE ONLY 门禁精简与首次入场非杰伦 4 曲精选
 
 1. **搜索与榜单 VIP 全面“原唱优先”、绝不播纯音乐/钢琴伴奏（`functions/api/[[path]].js`、`public/src/api.js`、`public/src/engine.js`、`public/src/main.js`）**：

@@ -699,6 +699,12 @@ function friendlyQualityBadge(t, s, level) {
     low.includes('vkey') ||
     low.includes('kugou') ||
     low.includes('direct') ||
+    low.includes('gequbao') ||
+    low.includes('歌曲宝') ||
+    low.includes('xunhuisi') ||
+    low.includes('nianxin') ||
+    low.includes('kxwa') ||
+    low.includes('公共') ||
     low.includes('直连') ||
     low.includes('备用') ||
     low.includes('custom') ||
@@ -8524,7 +8530,7 @@ async function boot() {
   // draws the real active track + cover rather than "Nothing on the air".
   setMainStageMode(mainStageMode);
 
-  const APP_BUILD_VER = 'V183';
+  const APP_BUILD_VER = 'V184';
   const verBadgeEarly = document.querySelector('#settingsScrim .vr');
   if (verBadgeEarly) {
     verBadgeEarly.textContent = `VANE · ${APP_BUILD_VER}`;
@@ -8752,7 +8758,7 @@ async function boot() {
       if (ctrlUrl.includes(`v=${APP_BUILD_VER.toLowerCase()}`)) return;
       markUpdateReady();
     });
-    navigator.serviceWorker.register('/sw.js?v=v183', { updateViaCache: 'none' }).then((reg) => {
+    navigator.serviceWorker.register('/sw.js?v=v184', { updateViaCache: 'none' }).then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
   }
