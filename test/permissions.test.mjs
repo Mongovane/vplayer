@@ -2157,18 +2157,18 @@ await test("v180 regressions: custom-domain R2 relative URLs, strict cross-sourc
     readFile("public/styles/vane.css", "utf8"),
     readFile("functions/api/_members.js", "utf8"),
   ]);
-  assert.match(indexHtml, /data-app-version="v185"/);
+  assert.match(indexHtml, /data-app-version="v186"/);
   assert.match(indexHtml, /name="apple-mobile-web-app-status-bar-style" content="black-translucent"/);
   assert.match(bootJs, /hasGateUrlHint/);
-  assert.match(bootJs, /var VER = 'v185'/);
+  assert.match(bootJs, /var VER = 'v186'/);
   assert.match(bootJs, /metaStatus\.setAttribute\('content', 'black-translucent'\)/);
   assert.match(bootJs, /pwaStandalone = 'true'/);
-  assert.match(swJs, /vplayer-runtime-v185/);
+  assert.match(swJs, /vplayer-runtime-v186/);
   assert.match(swJs, /vplayer-covers-v4/);
   assert.match(engineJs, /const WANT_ANALYSER = false/);
   assert.match(engineJs, /isShortTrialClip/);
-  assert.match(mainJs, /APP_BUILD_VER = 'V185'/);
-  assert.match(mainJs, /\/sw\.js\?v=v185/);
+  assert.match(mainJs, /APP_BUILD_VER = 'V186'/);
+  assert.match(mainJs, /\/sw\.js\?v=v186/);
   assert.match(mainJs, /const statusStyle = 'black-translucent'/);
   assert.match(mainJs, /syncCoversAcrossLists/);
   assert.match(mainJs, /scheduleSaveSession/);

@@ -43,6 +43,8 @@ const PERSISTED = {
    * with a real pause, a synchronously-bound local blob still produces silence.
    */
   iosKeepAlive: true,
+  /** Background ink fluid; idle screen stays the plain grid either way. */
+  inkFluid: true,
   /**
    * Take the play/pause control off the lock screen once a pause there has
    * killed the session, leaving only previous/next.
@@ -232,6 +234,7 @@ const state = {
   dlQuality: readPref('dlQuality', PERSISTED.dlQuality),
   offlineQuota: readPref('offlineQuota', PERSISTED.offlineQuota),
   iosKeepAlive: readPref('iosKeepAlive', PERSISTED.iosKeepAlive),
+  inkFluid: readPref('inkFluid', PERSISTED.inkFluid),
   iosRetirePlay: readPref('iosRetirePlay', PERSISTED.iosRetirePlay),
   autoOffline: readPref('autoOffline', PERSISTED.autoOffline),
   autoOfflineQuality: readPref('autoOfflineQuality', PERSISTED.autoOfflineQuality),

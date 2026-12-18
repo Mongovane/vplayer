@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN" data-pass-skin="true" data-stage-mode="lanyard" data-app-version="v185">
+<html lang="zh-CN" data-pass-skin="true" data-stage-mode="lanyard" data-app-version="v186">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
@@ -18,8 +18,8 @@
 <link rel="icon" href="/img/vane.svg" type="image/svg+xml">
 <link rel="icon" href="/img/vane-192.png" sizes="192x192" type="image/png">
 <link rel="apple-touch-icon" href="/img/vane-180.png">
-<script src="/src/boot-ios.js?v=v185"></script>
-<link rel="stylesheet" href="/styles/vane.css?v=v185">
+<script src="/src/boot-ios.js?v=v186"></script>
+<link rel="stylesheet" href="/styles/vane.css?v=v186">
 <link rel="preconnect" href="https://p1.music.126.net" crossorigin>
 </head>
 <body>
@@ -31,6 +31,9 @@
      what the viewport thinks its bounds are. Six attempts at making the
      background do it failed; this works. -->
 <div class="wash" id="wash" aria-hidden="true"></div>
+<!-- Background ink: transparent and loop-stopped at idle, so the grid
+     wash above is exactly what an idle screen shows. See fluid-ink.js. -->
+<canvas class="ink-fluid" id="inkFluid" aria-hidden="true"></canvas>
 
 <!-- Login gate. Shown only when the deployment requires membership and the
      visitor isn't signed in. Blocks the whole app until they join or claim. -->
@@ -701,7 +704,7 @@
   <div class="sheet sheet--fullscreen">
     <div class="sheet__head oh">
       <h2 id="settingsTitle">设置</h2>
-      <span class="gauge vr" style="margin-left:auto">VANE · V185</span>
+      <span class="gauge vr" style="margin-left:auto">VANE · V186</span>
       <button class="iconbtn ib" id="settingsClose" aria-label="Close settings">
         <svg viewBox="0 0 24 24"><use href="#i-close"/></svg>
       </button>
@@ -963,6 +966,21 @@
               </div>
             </div>
           </details>
+        </div>
+      </div>
+
+      <div class="set-group" id="inkFluidGroup">
+        <div class="grp">
+          <div class="si si--inline">
+            <div class="si__meta">
+              <span class="si__title">背景流墨</span>
+              <span class="si__sub">移动时起墨 · 静止后散尽回到格子背景</span>
+            </div>
+            <div class="srcpick sg sg--compact" id="inkFluidPick" role="group" aria-label="背景流墨">
+              <button type="button" data-ink="1" aria-pressed="true">开</button>
+              <button type="button" data-ink="0" aria-pressed="false">关</button>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -1275,6 +1293,6 @@
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="hint" id="iosInstallHint"><span id="iosInstallHintText">点底部「分享」→「添加到主屏幕」，仅限本人设备免重登。</span><button type="button" id="iosInstallHintClose">知道了</button></div>
 
-<script type="module" src="/src/main.js?v=v185"></script>
+<script type="module" src="/src/main.js?v=v186"></script>
 </body>
 </html>

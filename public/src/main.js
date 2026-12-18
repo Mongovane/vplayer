@@ -14,6 +14,7 @@ import * as offline from './offline.js';
 import { TrackList } from './list.js';
 import { mountLanyard, paintVPlayerPassCard, AI_CREW_CHARACTERS, FINISHES } from './lanyard.js';
 import { initGlassIcons } from './glass-icons.js';
+import { initInkFluid } from './fluid-ink.js';
 
 /**
  * Stand-in for an element that is not in the page.
@@ -445,6 +446,66 @@ function initInstall() {
     if (outcome !== 'dismissed') row.hidden = true;
     else toast('已取消');
   });
+}
+
+/* ------------------------------ background ink ------------------------------ */
+
+// Ink exists only while the pointer moves; at idle fluid-ink.js clears the
+// dye, stops its loop and the canvas is transparent over the grid wash.
+let inkFluid = null;
+let inkFluidWanted = false;
+
+function currentBrandHex() {
+  const v = getComputedStyle(document.documentElement).getPropertyValue('--crew-brand').trim();
+  return v || '#b9343c';
+}
+
+function syncInkFluid() {
+  inkFluidWanted = store.get().inkFluid !== false;
+  if (!inkFluidWanted) {
+    inkFluid?.destroy();
+    inkFluid = null;
+    return;
+  }
+  if (inkFluid) return;
+  const start = () => {
+    if (!inkFluidWanted || inkFluid) return;
+    inkFluid = initInkFluid($('inkFluid'), {
+      brand: currentBrandHex(),
+      glyphText: 'VANE',
+      // Desktop stage sits left of the panel; centre the word on the stage.
+      glyphCx: () => (window.innerWidth > 900 ? 0.31 : 0.5),
+      shouldPause: () =>
+        el.lyricOverlay.classList.contains('is-open') ||
+        el.settingsScrim.classList.contains('is-open') ||
+        el.panel.classList.contains('is-up'),
+    });
+    if (inkFluid && location.search.includes('inkdebug')) window.__inkFluid = inkFluid;
+    // No fluid (old GPU / reduced motion): fall back to the cursor aura.
+    if (!inkFluid) initCursorAura();
+  };
+  // Lazy: never compete with first-frame hydration or the 3D badge.
+  if ('requestIdleCallback' in window) requestIdleCallback(start, { timeout: 1500 });
+  else setTimeout(start, 600);
+}
+
+function bindInkFluidPick() {
+  const pick = $('inkFluidPick');
+  if (!pick) return;
+  const paint = () => {
+    const on = store.get().inkFluid !== false;
+    pick.querySelectorAll('button').forEach((b) =>
+      b.setAttribute('aria-pressed', String((b.dataset.ink === '1') === on)));
+  };
+  pick.addEventListener('click', (e) => {
+    const btn = e.target.closest('button');
+    if (!btn) return;
+    store.set({ inkFluid: btn.dataset.ink === '1' });
+    paint();
+    syncInkFluid();
+    toast(store.get().inkFluid ? '背景流墨已开 · 移动时起墨' : '背景流墨已关');
+  });
+  paint();
 }
 
 /* -------------------------------- cursor aura ------------------------------- */
@@ -4689,6 +4750,7 @@ function applyCrewStageTheme(meta) {
   if (mainStageMode === 'lanyard') {
     syncDocumentThemeMeta(true, paper);
   }
+  inkFluid?.setBrand(brand);
 }
 
 function buildLiveStagePassMeta(themeId = activeCrewChar) {
@@ -8459,7 +8521,9 @@ async function boot() {
   bindEvents();
   bindStore();
   bindKeys();
-  initCursorAura();
+  bindInkFluidPick();
+  if (store.get().inkFluid !== false) syncInkFluid();
+  else initCursorAura();
   initInstall();
 
   el.sourcePick.querySelectorAll('button').forEach((b) =>
@@ -8530,7 +8594,7 @@ async function boot() {
   // draws the real active track + cover rather than "Nothing on the air".
   setMainStageMode(mainStageMode);
 
-  const APP_BUILD_VER = 'V185';
+  const APP_BUILD_VER = 'V186';
   const verBadgeEarly = document.querySelector('#settingsScrim .vr');
   if (verBadgeEarly) {
     verBadgeEarly.textContent = `VANE · ${APP_BUILD_VER}`;
@@ -8758,7 +8822,7 @@ async function boot() {
       if (ctrlUrl.includes(`v=${APP_BUILD_VER.toLowerCase()}`)) return;
       markUpdateReady();
     });
-    navigator.serviceWorker.register('/sw.js?v=v185', { updateViaCache: 'none' }).then((reg) => {
+    navigator.serviceWorker.register('/sw.js?v=v186', { updateViaCache: 'none' }).then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
   }
