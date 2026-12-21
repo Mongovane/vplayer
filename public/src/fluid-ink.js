@@ -388,34 +388,48 @@ export function initInkFluid(canvas, opts = {}) {
   let glyphText = opts.glyphText === null ? '' : String(opts.glyphText || 'VANE');
   let glyphStrength = 0; // 0..1, ramps in while active, out when idle
 
-  // Streamline icon glyph (desktop): concentric rings plus one
-  // continuous curve tracing the rounded-triangle mark with its tail.
-  function drawIconGlyph(ctx, cx, cy, fontPx) {
-    const em = fontPx * 0.85;
+  // Face glyph (desktop): exact SVG paths from chao571/owq src/face.jsx
+  // (viewBox 168x72, stroke 8 round caps, blush stroke 4), four looks
+  // cycled by clicking empty background. MIT-licensed upstream.
+  const FACE_LOOKS = ['smile', 'frame', 'curious', 'wink'];
+  let faceLook = (() => {
+    try {
+      const saved = localStorage.getItem('vplayer:faceLook');
+      return FACE_LOOKS.includes(saved) ? saved : 'smile';
+    } catch { return 'smile'; }
+  })();
+  function drawFaceGlyph(ctx, cx, cy, fontPx) {
+    const scale = (fontPx * 2.5) / 168;
+    ctx.save();
+    ctx.translate(cx - 84 * scale, cy + 36 * scale);
+    ctx.scale(scale, -scale);
     ctx.strokeStyle = '#fff';
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    ctx.lineWidth = em * 0.016;
-    [0.62, 0.78, 0.95].forEach((r) => {
-      ctx.beginPath(); ctx.arc(cx, cy, em * r, 0, 6.29); ctx.stroke();
-    });
-    ctx.lineWidth = em * 0.062;
-    ctx.beginPath();
-    ctx.moveTo(cx - em * 0.42, cy + em * 0.3);
-    ctx.bezierCurveTo(cx - em * 0.34, cy - em * 0.02, cx - em * 0.16, cy - em * 0.34,
-      cx - em * 0.02, cy - em * 0.46);
-    ctx.bezierCurveTo(cx + em * 0.1, cy - em * 0.36, cx + em * 0.3, cy - em * 0.02,
-      cx + em * 0.42, cy + em * 0.26);
-    ctx.bezierCurveTo(cx + em * 0.47, cy + em * 0.4, cx + em * 0.34, cy + em * 0.46,
-      cx + em * 0.24, cy + em * 0.38);
-    ctx.bezierCurveTo(cx + em * 0.16, cy + em * 0.32, cx + em * 0.18, cy + em * 0.24,
-      cx + em * 0.27, cy + em * 0.25);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(cx + em * 0.27, cy + em * 0.25);
-    ctx.bezierCurveTo(cx + em * 0.05, cy + em * 0.34, cx - em * 0.2, cy + em * 0.38,
-      cx - em * 0.42, cy + em * 0.3);
-    ctx.stroke();
+    ctx.lineWidth = faceLook === 'curious' ? 7 : 8;
+    if (faceLook === 'smile') {
+      ctx.stroke(new Path2D('M8 40Q28-2 48 40M120 40Q140-2 160 40'));
+    } else {
+      if (faceLook === 'wink') ctx.stroke(new Path2D('m14 17 32 16-32 12'));
+      else if (faceLook === 'curious') { ctx.beginPath(); ctx.arc(33, 35, 16, 0, 6.29); ctx.stroke(); }
+      else { ctx.beginPath(); ctx.arc(29, 30, 22.5, 0, 6.29); ctx.stroke(); }
+      ctx.stroke(new Path2D('m154 47 9 11'));
+      ctx.beginPath();
+      if (faceLook === 'curious') ctx.arc(137, 29, 24, 0, 6.29);
+      else ctx.arc(139, 30, 22.5, 0, 6.29);
+      ctx.stroke();
+    }
+    ctx.lineWidth = 8;
+    ctx.stroke(new Path2D('M63 34c-1 21 21 21 21 4 0 17 22 17 21-4'));
+    ctx.lineWidth = 4;
+    ctx.stroke(new Path2D('M19 60l-2 5m10-4-2 5m111-6-2 5m10-4-2 5'));
+    ctx.restore();
+  }
+  function cycleFaceLook() {
+    faceLook = FACE_LOOKS[(FACE_LOOKS.indexOf(faceLook) + 1) % FACE_LOOKS.length];
+    try { localStorage.setItem('vplayer:faceLook', faceLook); } catch { /* private mode */ }
+    if (dye) buildGlyphMask(dye.read.w, dye.read.h);
+    return faceLook;
   }
 
   function buildGlyphMask(w, h) {
@@ -452,7 +466,7 @@ export function initInkFluid(canvas, opts = {}) {
     }
     const style = typeof opts.glyphStyle === 'function'
       ? opts.glyphStyle() : (opts.glyphStyle || 'block');
-    if (style === 'icon') drawIconGlyph(ctx, cx, h - cy, fontPx);
+    if (style === 'face') drawFaceGlyph(ctx, cx, h - cy, fontPx);
     else ctx.fillText(word, cx, h - cy);
     ctx.restore();
     const tex = gl.createTexture();
@@ -806,6 +820,9 @@ export function initInkFluid(canvas, opts = {}) {
       });
     }
     palettePos += 0.7;
+    const styleNow = typeof opts.glyphStyle === 'function'
+      ? opts.glyphStyle() : (opts.glyphStyle || 'block');
+    if (styleNow === 'face') cycleFaceLook();
     lastInput = performance.now();
     wake();
   }
@@ -855,6 +872,7 @@ export function initInkFluid(canvas, opts = {}) {
         state: canvas.dataset.inkState || 'idle',
         glyph: glyphText || null,
         glyphStrength: Math.round(glyphStrength * 100) / 100,
+        faceLook,
         dye: dye ? [dye.read.w, dye.read.h] : null,
         sim: velocity ? [velocity.read.w, velocity.read.h] : null,
       };
