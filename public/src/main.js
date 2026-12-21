@@ -473,7 +473,7 @@ function syncInkFluid() {
     inkFluid = initInkFluid($('inkFluid'), {
       brand: currentBrandHex(),
       glyphText: 'VANE',
-      // Desktop: same font size as v189, centred on the stage column
+      // Desktop: same font size as v190, centred on the stage column
       // (shell max 1240px, stage centre ~23.5% of shell) and condensed
       // horizontally to fit it, so the side panel never covers the word.
       // Mobile/PWA unchanged.
@@ -482,7 +482,19 @@ function syncInkFluid() {
         const shellW = Math.min(window.innerWidth, 1240);
         return ((window.innerWidth - shellW) / 2 + shellW * 0.235) / window.innerWidth;
       },
-      glyphXScale: () => (window.innerWidth > 900 ? 0.7 : 1),
+      // Measured in-browser: stage column is a fixed ~534px while the
+      // glyph font grows with viewport height, so no fixed ratio fits
+      // every desktop (fit is 0.74 @1280w, 0.66 @1440w, 0.55 @1920w).
+      // Compute the ratio that fills the stage column (+32px bleed into
+      // the side margins) at the current viewport instead.
+      glyphXScale: () => {
+        if (window.innerWidth <= 900) return 1;
+        const shellW = Math.min(window.innerWidth, 1240);
+        const stageW = (shellW - 48) * 0.46;
+        const fontPx = Math.min(window.innerWidth * 0.68 / 3.12, window.innerHeight * 0.34);
+        const wordW = fontPx * 2.8;
+        return Math.min(0.85, Math.max(0.4, (stageW + 64) / wordW));
+      },
       shouldPause: () =>
         el.lyricOverlay.classList.contains('is-open') ||
         el.settingsScrim.classList.contains('is-open') ||
@@ -8602,7 +8614,7 @@ async function boot() {
   // draws the real active track + cover rather than "Nothing on the air".
   setMainStageMode(mainStageMode);
 
-  const APP_BUILD_VER = 'V189';
+  const APP_BUILD_VER = 'V190';
   const verBadgeEarly = document.querySelector('#settingsScrim .vr');
   if (verBadgeEarly) {
     verBadgeEarly.textContent = `VANE · ${APP_BUILD_VER}`;
@@ -8830,7 +8842,7 @@ async function boot() {
       if (ctrlUrl.includes(`v=${APP_BUILD_VER.toLowerCase()}`)) return;
       markUpdateReady();
     });
-    navigator.serviceWorker.register('/sw.js?v=v189', { updateViaCache: 'none' }).then((reg) => {
+    navigator.serviceWorker.register('/sw.js?v=v190', { updateViaCache: 'none' }).then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
   }
