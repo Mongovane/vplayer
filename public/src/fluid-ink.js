@@ -388,44 +388,34 @@ export function initInkFluid(canvas, opts = {}) {
   let glyphText = opts.glyphText === null ? '' : String(opts.glyphText || 'VANE');
   let glyphStrength = 0; // 0..1, ramps in while active, out when idle
 
-  // OwQ glyphs (desktop, after owq.ai): O ring, small w cat-mouth,
-  // Q ring with tail, blush ticks under O and Q. Path-drawn.
-  function drawOwQ(ctx, cx, cy, fontPx) {
-    const em = fontPx * 0.72;
-    const lw = em * 0.155;
-    const R = em * 0.5;
-    const oX = cx - em * 1.28;
-    const qX = cx + em * 1.28;
-    const base = cy + R;
+  // Streamline icon glyph (desktop): concentric rings plus one
+  // continuous curve tracing the rounded-triangle mark with its tail.
+  function drawIconGlyph(ctx, cx, cy, fontPx) {
+    const em = fontPx * 0.85;
     ctx.strokeStyle = '#fff';
-    ctx.lineWidth = lw;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    ctx.beginPath(); ctx.arc(oX, cy, R - lw / 2, 0, 6.29); ctx.stroke();
-    const ww = em * 0.42;
-    const wTop = cy + em * 0.02;
-    ctx.beginPath();
-    ctx.moveTo(cx - ww, wTop);
-    ctx.quadraticCurveTo(cx - ww, base, cx - ww / 2, base);
-    ctx.quadraticCurveTo(cx, base, cx, base - em * 0.3);
-    ctx.quadraticCurveTo(cx, base, cx + ww / 2, base);
-    ctx.quadraticCurveTo(cx + ww, base, cx + ww, wTop);
-    ctx.stroke();
-    ctx.beginPath(); ctx.arc(qX, cy, R - lw / 2, 0, 6.29); ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(qX + R * 0.52, cy + R * 0.62);
-    ctx.lineTo(qX + R * 0.92, base + em * 0.14);
-    ctx.stroke();
-    ctx.lineWidth = lw * 0.42;
-    [oX, qX].forEach((x0) => {
-      for (let i = 0; i < 2; i++) {
-        const bx = x0 - em * 0.14 + i * em * 0.17;
-        ctx.beginPath();
-        ctx.moveTo(bx, base + em * 0.13);
-        ctx.lineTo(bx + em * 0.055, base + em * 0.24);
-        ctx.stroke();
-      }
+    ctx.lineWidth = em * 0.016;
+    [0.62, 0.78, 0.95].forEach((r) => {
+      ctx.beginPath(); ctx.arc(cx, cy, em * r, 0, 6.29); ctx.stroke();
     });
+    ctx.lineWidth = em * 0.062;
+    ctx.beginPath();
+    ctx.moveTo(cx - em * 0.42, cy + em * 0.3);
+    ctx.bezierCurveTo(cx - em * 0.34, cy - em * 0.02, cx - em * 0.16, cy - em * 0.34,
+      cx - em * 0.02, cy - em * 0.46);
+    ctx.bezierCurveTo(cx + em * 0.1, cy - em * 0.36, cx + em * 0.3, cy - em * 0.02,
+      cx + em * 0.42, cy + em * 0.26);
+    ctx.bezierCurveTo(cx + em * 0.47, cy + em * 0.4, cx + em * 0.34, cy + em * 0.46,
+      cx + em * 0.24, cy + em * 0.38);
+    ctx.bezierCurveTo(cx + em * 0.16, cy + em * 0.32, cx + em * 0.18, cy + em * 0.24,
+      cx + em * 0.27, cy + em * 0.25);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(cx + em * 0.27, cy + em * 0.25);
+    ctx.bezierCurveTo(cx + em * 0.05, cy + em * 0.34, cx - em * 0.2, cy + em * 0.38,
+      cx - em * 0.42, cy + em * 0.3);
+    ctx.stroke();
   }
 
   function buildGlyphMask(w, h) {
@@ -462,7 +452,7 @@ export function initInkFluid(canvas, opts = {}) {
     }
     const style = typeof opts.glyphStyle === 'function'
       ? opts.glyphStyle() : (opts.glyphStyle || 'block');
-    if (style === 'owq') drawOwQ(ctx, cx, h - cy, fontPx);
+    if (style === 'icon') drawIconGlyph(ctx, cx, h - cy, fontPx);
     else ctx.fillText(word, cx, h - cy);
     ctx.restore();
     const tex = gl.createTexture();

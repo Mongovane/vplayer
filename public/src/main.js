@@ -473,11 +473,11 @@ function syncInkFluid() {
     inkFluid = initInkFluid($('inkFluid'), {
       brand: currentBrandHex(),
       glyphText: 'VANE',
-      // Desktop: same font size as v192, centred on the stage column
+      // Desktop: same font size as v193, centred on the stage column
       // (shell max 1240px, stage centre ~23.5% of shell) and condensed
       // horizontally to fit it, so the side panel never covers the word.
       // Mobile/PWA unchanged.
-      glyphStyle: () => (window.innerWidth > 900 ? 'owq' : 'block'),
+      glyphStyle: () => (window.innerWidth > 900 ? 'icon' : 'block'),
       glyphCx: () => {
         if (window.innerWidth <= 900) return 0.5;
         const shellW = Math.min(window.innerWidth, 1240);
@@ -8615,7 +8615,7 @@ async function boot() {
   // draws the real active track + cover rather than "Nothing on the air".
   setMainStageMode(mainStageMode);
 
-  const APP_BUILD_VER = 'V192';
+  const APP_BUILD_VER = 'V193';
   const verBadgeEarly = document.querySelector('#settingsScrim .vr');
   if (verBadgeEarly) {
     verBadgeEarly.textContent = `VANE · ${APP_BUILD_VER}`;
@@ -8843,7 +8843,7 @@ async function boot() {
       if (ctrlUrl.includes(`v=${APP_BUILD_VER.toLowerCase()}`)) return;
       markUpdateReady();
     });
-    navigator.serviceWorker.register('/sw.js?v=v192', { updateViaCache: 'none' }).then((reg) => {
+    navigator.serviceWorker.register('/sw.js?v=v193', { updateViaCache: 'none' }).then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
   }
