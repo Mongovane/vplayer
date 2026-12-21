@@ -245,17 +245,9 @@ void main(){
   glyph: HEAD + `
 uniform sampler2D uDye; uniform sampler2D uMask;
 uniform vec3 uColor; uniform float uRate; uniform float uOutsideFade;
-uniform float uStroke; uniform float uProgress;
 void main(){
   vec4 dye = texture(uDye, vUv);
-  float raw = texture(uMask, vUv).r;
-  float m = raw;
-  if (uStroke > 0.5) {
-    // Script mask brightness encodes position along the calligraphy
-    // stroke; the word writes itself as progress advances.
-    float gate = 1.0 - smoothstep(uProgress * 1.08 - 0.1, uProgress * 1.08, raw);
-    m = step(0.02, raw) * gate;
-  }
+  float m = texture(uMask, vUv).r;
   float targetDensity = 1.18;
   dye.rgb = mix(dye.rgb, uColor * targetDensity, m * uRate);
   dye.a = mix(dye.a, targetDensity, m * uRate);
@@ -268,17 +260,13 @@ void main(){
   display: HEAD + `
 uniform sampler2D uDye; uniform sampler2D uBloom;
 uniform vec2 uLight; uniform float uAspect; uniform float uOpacity;
-uniform float uBloomAmt; uniform float uFx; uniform float uAlphaCap;
-vec3 hueShift(vec3 c, float a){
-  const vec3 k = vec3(0.57735);
-  float ca = cos(a);
-  return c * ca + cross(k, c) * sin(a) + k * dot(k, c) * (1.0 - ca);
-}
+uniform float uBloomAmt;
 void main(){
   vec4 dye = texture(uDye, vUv);
   float density = dye.a;
-  if (density < 0.003 && uFx < 0.5) { o = vec4(0.0); return; }
+  if (density < 0.003) { o = vec4(0.0); return; }
   vec3 color = dye.rgb / max(density, 0.001);
+  float alpha = smoothstep(0.05, 1.1, density) * 0.72 * uOpacity;
   float dl = texture(uDye, vL).a;
   float dr = texture(uDye, vR).a;
   float dt2 = texture(uDye, vT).a;
@@ -289,21 +277,7 @@ void main(){
   float spec = pow(max(dot(normal, lightDir), 0.0), 28.0);
   float rim = smoothstep(0.05, 0.35, density) * (1.0 - smoothstep(0.35, 1.1, density));
   color *= 1.0 - rim * 0.14;
-  color = mix(color, vec3(1.0), spec * (0.1 + uFx * 0.22) * smoothstep(0.1, 0.8, density));
-  if (uFx > 0.5) {
-    // Chromatic dispersion along the density gradient + iridescent rim:
-    // liquid-glass edge fringing instead of flat ink.
-    vec2 grad = vec2(dr - dl, dt2 - db);
-    vec2 off = grad * 0.012;
-    float dR = texture(uDye, vUv + off).a;
-    float dB = texture(uDye, vUv - off).a;
-    float fringe = clamp(abs(dR - dB) * 2.2, 0.0, 1.0) * rim;
-    color = mix(color, hueShift(color, 1.9), fringe * 0.55);
-    color = mix(color, hueShift(color, -1.9), fringe * 0.3);
-    color = mix(color, hueShift(color, rim * 2.4), rim * 0.38);
-    density = max(density, max(dR, dB) * 0.85);
-  }
-  float alpha = smoothstep(0.05, 1.1, density) * uAlphaCap * uOpacity;
+  color = mix(color, vec3(1.0), spec * 0.1 * smoothstep(0.1, 0.8, density));
   vec3 bloom = texture(uBloom, vUv).rgb * uBloomAmt * uOpacity;
   o = vec4(color * alpha + bloom, alpha);
 }`,
@@ -414,74 +388,6 @@ export function initInkFluid(canvas, opts = {}) {
   let glyphMask = null;
   let glyphText = opts.glyphText === null ? '' : String(opts.glyphText || 'VANE');
   let glyphStrength = 0; // 0..1, ramps in while active, out when idle
-  let glyphProgress = 0; // stroke-order writing progress
-  let glyphWasActive = false;
-  const scriptMode = opts.glyphStyle === 'script';
-
-  // Connected calligraphy "Vane" as a sampled bezier stroke. Brightness
-  // encodes arc-length position so the glyph shader can write it in
-  // stroke order. No font dependency: identical on every device.
-  function drawScriptMask(ctx, w, h, cx, cy, fontPx) {
-    // Path in a 100x44 box, y down. Capital V swash -> a -> n -> e ->
-    // flourish, then an underline swash as the final stroke segment.
-    const strokes = [
-      [[2,15],[6,27],[11,35],[15,37],[19,31],[23,17],[26,9],[27,5],[24,4],[23,9],
-       [23,15],[26,21],[30,22],[33,18],[36,15],[38,17],[40,20],[38,28],[35,30],
-       [32,32],[30,28],[32,23],[34,18],[39,16],[41,20],[42,24],[41,30],[44,31],
-       [46,26],[47,20],[49,18],[51,16],[52,20],[53,24],[54,20],[57,16],[60,17],
-       [63,18],[62,26],[64,31],[66,26],[68,19],[71,17],[74,15],[75,19],[72,22],
-       [69,25],[67,29],[70,31],[74,33],[80,30],[86,24],[92,18],[96,14],[98,11]],
-      [[8,40],[30,44],[62,43],[94,35]],
-    ];
-    const boxW = Math.min(w * 0.8, fontPx * 4.1);
-    const boxH = boxW * 0.44;
-    const ox = cx - boxW / 2;
-    const oy = (h - cy) - boxH / 2;
-    const px = (pt) => [ox + (pt[0] / 100) * boxW, oy + (pt[1] / 44) * boxH];
-    // Sample cubic segments (control points in groups after the start).
-    const sampled = [];
-    for (const stroke of strokes) {
-      const pts = [px(stroke[0])];
-      for (let i = 1; i + 2 < stroke.length + 1 && i + 2 <= stroke.length - 1 + 1; i += 3) {
-        const p0 = stroke[i - 1], p1 = stroke[i], p2 = stroke[i + 1], p3 = stroke[i + 2];
-        if (!p3) break;
-        for (let j = 1; j <= 64; j++) {
-          const t = j / 64, u = 1 - t;
-          const x = u*u*u*p0[0] + 3*u*u*t*p1[0] + 3*u*t*t*p2[0] + t*t*t*p3[0];
-          const y = u*u*u*p0[1] + 3*u*u*t*p1[1] + 3*u*t*t*p2[1] + t*t*t*p3[1];
-          pts.push(px([x, y]));
-        }
-      }
-      sampled.push(pts);
-    }
-    let totalLen = 0;
-    const lens = sampled.map((pts) => {
-      let L = 0;
-      for (let i = 1; i < pts.length; i++) L += Math.hypot(pts[i][0]-pts[i-1][0], pts[i][1]-pts[i-1][1]);
-      totalLen += L; return L;
-    });
-    let doneLen = 0;
-    sampled.forEach((pts, si) => {
-      let acc = 0;
-      for (let i = 0; i < pts.length; i++) {
-        if (i > 0) acc += Math.hypot(pts[i][0]-pts[i-1][0], pts[i][1]-pts[i-1][1]);
-        const prog = 0.04 + 0.94 * ((doneLen + acc) / totalLen);
-        const v = Math.round(255 * prog);
-        // Brush pressure: thicker on downstrokes, tapered at stroke ends.
-        const dy = i > 0 ? pts[i][1] - pts[i-1][1] : 0;
-        const endTaper = Math.min(1, Math.min(i, pts.length - 1 - i) / 14 + 0.25);
-        const r = Math.max(1.2, fontPx * 0.04 * endTaper * (1 + Math.max(0, dy) * 0.09));
-        ctx.fillStyle = `rgb(${v},${v},${v})`;
-        ctx.shadowColor = `rgba(${v},${v},${v},0.85)`;
-        ctx.shadowBlur = fontPx * 0.018;
-        ctx.beginPath();
-        ctx.arc(pts[i][0], pts[i][1], r, 0, 7);
-        ctx.fill();
-      }
-      doneLen += lens[si];
-    });
-    ctx.shadowBlur = 0;
-  }
 
   function buildGlyphMask(w, h) {
     if (glyphMask) { gl.deleteTexture(glyphMask.tex); glyphMask = null; }
@@ -507,8 +413,7 @@ export function initInkFluid(canvas, opts = {}) {
     ctx.save();
     ctx.translate(0, h);
     ctx.scale(1, -1);
-    if (scriptMode) drawScriptMask(ctx, w, h, cx, cy, fontPx);
-    else ctx.fillText(word, cx, h - cy);
+    ctx.fillText(word, cx, h - cy);
     ctx.restore();
     const tex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, tex);
@@ -677,8 +582,6 @@ export function initInkFluid(canvas, opts = {}) {
     gl.uniform1f(u.uAspect, canvas.width / Math.max(1, canvas.height));
     gl.uniform1f(u.uOpacity, opacity);
     gl.uniform1f(u.uBloomAmt, bloomAmt);
-    gl.uniform1f(u.uFx, opts.fx === false ? 0 : 1);
-    gl.uniform1f(u.uAlphaCap, opts.alphaCap ?? 0.72);
     gl.clearColor(0, 0, 0, 0);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.clear(gl.COLOR_BUFFER_BIT);
@@ -777,11 +680,10 @@ export function initInkFluid(canvas, opts = {}) {
     if (tier < 2 || frames % 2 === 0) step(dt, fade.dissipation, iters);
     // Letters condense while the pointer has been active recently, then
     // release so the idle timeline can dissolve everything back to grid.
-    const realDt = Math.min(frameMs / 1000, 0.1);
     const glyphTarget = glyphMask && idleMs < 1800 ? 1 : 0;
-    if (glyphTarget && !glyphWasActive) glyphProgress = 0;
-    glyphWasActive = Boolean(glyphTarget);
-    if (glyphTarget) glyphProgress = Math.min(1, glyphProgress + realDt / 1.35);
+    // Real elapsed time, not sim dt: on a slow GPU the letters must still
+    // form in about a second of activity, not a second of sim frames.
+    const realDt = Math.min(frameMs / 1000, 0.1);
     glyphStrength += (glyphTarget - glyphStrength) * Math.min(1, realDt * (glyphTarget ? 1.6 : 2.4));
     if (glyphMask && glyphStrength > 0.01) {
       const u = use('glyph', dye.write);
@@ -791,8 +693,6 @@ export function initInkFluid(canvas, opts = {}) {
       gl.uniform3f(u.uColor, c[0], c[1], c[2]);
       gl.uniform1f(u.uRate, (1 - Math.exp(-realDt * 2.1)) * glyphStrength);
       gl.uniform1f(u.uOutsideFade, (1 - Math.exp(-realDt * 0.9)) * glyphStrength);
-      gl.uniform1f(u.uStroke, scriptMode ? 1 : 0);
-      gl.uniform1f(u.uProgress, glyphProgress);
       blit(dye.write);
       dye.swap();
     }
@@ -915,7 +815,6 @@ export function initInkFluid(canvas, opts = {}) {
         state: canvas.dataset.inkState || 'idle',
         glyph: glyphText || null,
         glyphStrength: Math.round(glyphStrength * 100) / 100,
-        glyphProgress: Math.round(glyphProgress * 100) / 100,
         dye: dye ? [dye.read.w, dye.read.h] : null,
         sim: velocity ? [velocity.read.w, velocity.read.h] : null,
       };

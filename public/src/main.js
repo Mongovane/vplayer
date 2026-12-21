@@ -473,11 +473,9 @@ function syncInkFluid() {
     inkFluid = initInkFluid($('inkFluid'), {
       brand: currentBrandHex(),
       glyphText: 'VANE',
-      glyphStyle: 'script',
-      alphaCap: 0.58,
-      // Desktop: word shrinks to the stage column so the side panel never
-      // covers it; centre on the stage (shell max 1240px, stage ~23.5%).
-      // Mobile/PWA size and centring unchanged.
+      // Desktop: shrink the word into the stage column and centre it
+      // there (shell max 1240px, stage centre ~23.5% of shell) so the
+      // side panel never covers it. Mobile/PWA unchanged.
       glyphCx: () => {
         if (window.innerWidth <= 900) return 0.5;
         const shellW = Math.min(window.innerWidth, 1240);
