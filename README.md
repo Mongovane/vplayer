@@ -1,4 +1,4 @@
-# VPlayer (`v186`)
+# VPlayer (`v188`)
 
 一个基于 Cloudflare Pages + Workers + D1 + R2 的沉浸式风向标（Vane）& 3D 物理挂绳铭牌 PWA 音乐播放器，从 [CPlayer](https://github.com/ChKSz/CPlayer) 重构演进而来。
 
@@ -25,8 +25,8 @@
 - **9 款主题配色与 4 种卡面材质**：支持 `crimson / cobalt / lavender / terracotta / amethyst / indigo / moonstone / slate / amber` 9 款主题色，及 `高定原卡` / `全息闪卡` / `流光银卡` / `暗夜黑金` 4 种材质光影与 WebGL 光学反射着色器。
 - **挂绳交互手势**：左右甩动切歌、短下拉暂停/播放、继续深拉触发撕票动效生成歌词纪念票根（支持 `3D 全息铭牌 / 撕歌词票 / 2D 海图签` 导出分享）、轻点翻面查看实时词谱、双击收藏。
 
-### 背景流体字 (`fluid-ink.js`, `v186`)
-- **静止格子、移动起墨、凝字散字**：自写 WebGL2 稳定流体层位于格纹 wash 与界面之间，透明 alpha 输出保 26px 格线；指针移动时墨被吸入 `VANE` 字形遮罩凝成流体字，扫过字面可抹散重聚，停下约 5.4 秒消散清场并停循环，完整回到格子背景。墨色随 9 款主题派生，桌面字心对齐舞台区，触摸仅拖卡注墨，设置可关，`prefers-reduced-motion` 与不支持浮点纹理的设备自动纯格子降级。
+### 背景流体字 (`fluid-ink.js`, `v188`)
+- **静止格子、移动起墨、凝字散字**：自写 WebGL2 稳定流体层位于格纹 wash 与界面之间，透明 alpha 输出保 26px 格线；指针移动时墨被吸入 `VANE` 字形遮罩凝成流体字，扫过字面可抹散重聚，停下约 5.4 秒消散清场并停循环，完整回到格子背景。墨色随 9 款主题派生，桌面端字高不变、横向收窄对齐舞台列避开侧边面板，移动端/PWA 不变，触摸仅拖卡注墨，设置可关，`prefers-reduced-motion` 与不支持浮点纹理的设备自动纯格子降级。
 
 ### 成员系统、收藏同步与 R2 云端曲库
 - **安全邀请码与防撞名恢复（`_members.js`）**：支持生成 `1 次 / 5 次 / 不限次` 邀请码、可选重入暗号（SHA-256 `pin_hash`）与个人找回码（`REC-XXXX-XXXX`，含历史单次码成员重登自动补全找回码）、防撞名隔离与 Owner 后台站长认领。
@@ -40,7 +40,7 @@
   - **两框入场门禁**：`#loginGate` 默认仅呈现「邀请码」与「怎么称呼你」两项常用输入 +「立即进入」大按钮；重入口令与 `REC-` 找回说明折叠进 `#gateMoreFold`（校验需口令时自动展开），微信/QQ 内置浏览器自动给出精简外跳提示。
   - **动态 PWA 凭证接力（`/api/manifest` + `boot-ios.js`）**：登录后 `<link rel="manifest" id="appManifest">` 切换至 `/api/manifest?token=...`（`Cache-Control: private, no-store`），并在 iOS「添加到主屏幕」引导开启期间同步接力参数，桌面图标冷启首帧前写入 `vane.memberToken` 并立即清洗 URL。
   - **主舞台徽章与报错白话化**：主界面芯片与 3D 铭牌状态统一将内部源标识转译为「高清 · 在线专线 / 共享曲库 / 已离线」等直观文案，网络波动报错精简为「这首歌当前线路有点堵（点这里换线试试）」；节点池明细、延迟与 `全链路验真` 仅对站长及单人模式开放。
-- **Service Worker 零阻塞热更新（`public/sw.js` `vplayer-runtime-v186`）与透明状态栏透底**：对已缓存导航 HTML（规范化为 `'/'` 且清除 `.redirected` 标志，适配 Cloudflare Pages Pretty URLs 对 `/index.html` 的 308 跳转，防止浏览器拦截 `ERR_FAILED`）与当前构建版本静态模块（CSS/JS）采用缓存优先 + 后台校验（SWR），大幅缩短从后台关闭再重开的加载时间；移除 `controllerchange` 启动期自动整页 `location.reload()` 劫持，改为设置页版本徽章就绪提示或下次冷启动自动生效；iOS Standalone PWA 统一采用 `black-translucent` 状态栏配合安全区轻量可读渐变，让格纹与光晕背景直透顶部时间、信号与电量区域（`v185`）。封面缓存（`vplayer-covers-v4`）仅在响应为有效位图时落盘，列表（`list.js`）采用 `opacity` 渐显加载并在云端同步时自动回填缺失封面。
+- **Service Worker 零阻塞热更新（`public/sw.js` `vplayer-runtime-v188`）与透明状态栏透底**：对已缓存导航 HTML（规范化为 `'/'` 且清除 `.redirected` 标志，适配 Cloudflare Pages Pretty URLs 对 `/index.html` 的 308 跳转，防止浏览器拦截 `ERR_FAILED`）与当前构建版本静态模块（CSS/JS）采用缓存优先 + 后台校验（SWR），大幅缩短从后台关闭再重开的加载时间；移除 `controllerchange` 启动期自动整页 `location.reload()` 劫持，改为设置页版本徽章就绪提示或下次冷启动自动生效；iOS Standalone PWA 统一采用 `black-translucent` 状态栏配合安全区轻量可读渐变，让格纹与光晕背景直透顶部时间、信号与电量区域（`v185`）。封面缓存（`vplayer-covers-v4`）仅在响应为有效位图时落盘，列表（`list.js`）采用 `opacity` 渐显加载并在云端同步时自动回填缺失封面。
 - **三端统一原唱优先、反假原版/纯音乐误判与稳定歌曲宝兜底（`v184` / `v183`）**：`supplementOriginalSearch()` 覆盖网易云、QQ、酷狗三大搜索页，对单曲名与歌手检索自动比对跨平台共识原唱并重罚 `DJxxx` / `正式版` / `（原版）` / `+` 串烧；`assertFullPrimaryTrack()` 与跨源匹配硬拦截 `编曲：xx / 纯音乐，请欣赏` 伪歌词及 `<65%` 预期时长的残缺流，并阻止无时长 `gdSearch` 复活被拒克隆；`resolveViaLx()` 设置 `8.5s` 节点波次耗时上限与 `rotate >= 1` 直连 **歌曲宝（`gequbao.com`）** 兜底，搭配 `api.js` `30s` 备用超时及 `gqb:` 歌词解析与 `V183` 逐字 YRC 歌词同步，保障无论榜单或搜索皆可稳定直达原唱人声。
 - **高帧率 3D 铭牌甩牌与质感入场页（`v182`）**：采用静态卡面缓存（`getPassBaseCanvas()`）、`O(1)` 挂绳曲线采样、620ms 甩牌保护窗与防抖 `scheduleSaveSession()` 保证移动端 PWA 甩牌 60/120fps 跟手顺滑；进站页采用磨砂声场玻璃与风向标唱片同心徽章（无塑料挂牌部件），设置折叠行与全屏歌词白边同步打磨优化。
 - **IndexedDB 离线存储**：支持 `512M / 2G / 8G / 不限` 配额、LRU 淘汰与完整性校验，默认关闭自动全量缓存（`auto_offline_v3`）。

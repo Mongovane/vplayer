@@ -411,6 +411,15 @@ export function initInkFluid(canvas, opts = {}) {
     ctx.save();
     ctx.translate(0, h);
     ctx.scale(1, -1);
+    // Desktop only: same font height as v186, condensed horizontally so
+    // the word fits the stage column instead of sliding under the panel.
+    const xScale = typeof opts.glyphXScale === 'function'
+      ? opts.glyphXScale() : (opts.glyphXScale ?? 1);
+    if (xScale !== 1) {
+      ctx.translate(cx, 0);
+      ctx.scale(Math.min(1, Math.max(0.3, xScale)), 1);
+      ctx.translate(-cx, 0);
+    }
     ctx.fillText(word, cx, h - cy);
     ctx.restore();
     const tex = gl.createTexture();

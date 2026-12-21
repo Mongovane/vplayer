@@ -174,7 +174,7 @@
       docEl.classList.remove('is-booting');
     }, 1900);
 
-    var VER = 'v186';
+    var VER = 'v188';
     var prev = localStorage.getItem('vane:build');
     if (prev !== VER) {
       localStorage.setItem('vane:build', VER);
