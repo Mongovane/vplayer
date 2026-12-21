@@ -388,71 +388,42 @@ export function initInkFluid(canvas, opts = {}) {
   let glyphText = opts.glyphText === null ? '' : String(opts.glyphText || 'VANE');
   let glyphStrength = 0; // 0..1, ramps in while active, out when idle
 
-  // Q-style VANE (desktop, after owq.ai): round-tube strokes, fully
-  // rounded caps/joins, V/E tall with A/N smaller (big-small-big rhythm),
-  // blush ticks under V and E. Path-drawn, no font dependency.
-  function drawQVane(ctx, cx, cy, fontPx) {
-    const em = fontPx;
-    const lw = em * 0.15;
-    const widths = [0.82, 0.66, 0.72, 0.66];
-    const heights = [1, 0.66, 0.66, 1];
-    const gap = 0.2;
-    const totalW = (widths.reduce((a, b) => a + b, 0) + gap * 3) * em;
-    let x = cx - totalW / 2;
-    const base = cy + em * 0.5;
+  // OwQ glyphs (desktop, after owq.ai): O ring, small w cat-mouth,
+  // Q ring with tail, blush ticks under O and Q. Path-drawn.
+  function drawOwQ(ctx, cx, cy, fontPx) {
+    const em = fontPx * 0.72;
+    const lw = em * 0.155;
+    const R = em * 0.5;
+    const oX = cx - em * 1.28;
+    const qX = cx + em * 1.28;
+    const base = cy + R;
     ctx.strokeStyle = '#fff';
     ctx.lineWidth = lw;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    const line = (pts) => {
-      ctx.beginPath();
-      pts.forEach(([px, py], i) => (i ? ctx.lineTo(px, py) : ctx.moveTo(px, py)));
-      ctx.stroke();
-    };
-    const arc = (pts) => {
-      ctx.beginPath();
-      ctx.moveTo(pts[0][0], pts[0][1]);
-      for (let i = 1; i < pts.length - 1; i++) {
-        const mx = (pts[i][0] + pts[i + 1][0]) / 2;
-        const my = (pts[i][1] + pts[i + 1][1]) / 2;
-        ctx.quadraticCurveTo(pts[i][0], pts[i][1], mx, my);
-      }
-      ctx.lineTo(pts[pts.length - 1][0], pts[pts.length - 1][1]);
-      ctx.stroke();
-    };
-    const letters = [
-      (x0, wdt, top) => arc([[x0 + lw / 2, top], [x0 + wdt * 0.28, base - em * 0.18],
-        [x0 + wdt / 2, base - lw / 2], [x0 + wdt * 0.72, base - em * 0.18], [x0 + wdt - lw / 2, top]]),
-      (x0, wdt, top) => {
-        arc([[x0 + lw / 2, base], [x0 + wdt * 0.3, top + em * 0.1], [x0 + wdt / 2, top + lw / 2],
-          [x0 + wdt * 0.7, top + em * 0.1], [x0 + wdt - lw / 2, base]]);
-        const y = top + (base - top) * 0.66;
-        line([[x0 + wdt * 0.32, y], [x0 + wdt * 0.68, y]]);
-      },
-      (x0, wdt, top) => line([[x0 + lw / 2, base], [x0 + lw / 2, top + lw / 2],
-        [x0 + wdt - lw / 2, base - lw / 2], [x0 + wdt - lw / 2, top]]),
-      (x0, wdt, top) => {
-        arc([[x0 + wdt - lw / 2, top + lw / 2], [x0 + lw / 2, top + lw / 2],
-          [x0 + lw / 2, (top + base) / 2], [x0 + lw / 2, base - lw / 2],
-          [x0 + wdt - lw / 2, base - lw / 2]]);
-        const y = (top + base) / 2;
-        line([[x0 + lw / 2, y], [x0 + wdt * 0.78, y]]);
-      },
-    ];
-    const starts = [];
-    letters.forEach((draw, i) => {
-      const wdt = widths[i] * em;
-      starts.push(x);
-      draw(x, wdt, base - heights[i] * em);
-      x += wdt + gap * em;
-    });
-    ctx.lineWidth = lw * 0.45;
-    [0, 3].forEach((k) => {
-      const x0 = starts[k];
-      const wdt = widths[k] * em;
+    ctx.beginPath(); ctx.arc(oX, cy, R - lw / 2, 0, 6.29); ctx.stroke();
+    const ww = em * 0.42;
+    const wTop = cy + em * 0.02;
+    ctx.beginPath();
+    ctx.moveTo(cx - ww, wTop);
+    ctx.quadraticCurveTo(cx - ww, base, cx - ww / 2, base);
+    ctx.quadraticCurveTo(cx, base, cx, base - em * 0.3);
+    ctx.quadraticCurveTo(cx, base, cx + ww / 2, base);
+    ctx.quadraticCurveTo(cx + ww, base, cx + ww, wTop);
+    ctx.stroke();
+    ctx.beginPath(); ctx.arc(qX, cy, R - lw / 2, 0, 6.29); ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(qX + R * 0.52, cy + R * 0.62);
+    ctx.lineTo(qX + R * 0.92, base + em * 0.14);
+    ctx.stroke();
+    ctx.lineWidth = lw * 0.42;
+    [oX, qX].forEach((x0) => {
       for (let i = 0; i < 2; i++) {
-        const bx = x0 + wdt * (0.3 + i * 0.24);
-        line([[bx, base + em * 0.12], [bx + em * 0.06, base + em * 0.22]]);
+        const bx = x0 - em * 0.14 + i * em * 0.17;
+        ctx.beginPath();
+        ctx.moveTo(bx, base + em * 0.13);
+        ctx.lineTo(bx + em * 0.055, base + em * 0.24);
+        ctx.stroke();
       }
     });
   }
@@ -491,7 +462,7 @@ export function initInkFluid(canvas, opts = {}) {
     }
     const style = typeof opts.glyphStyle === 'function'
       ? opts.glyphStyle() : (opts.glyphStyle || 'block');
-    if (style === 'q' && word === 'VANE') drawQVane(ctx, cx, h - cy, fontPx);
+    if (style === 'owq') drawOwQ(ctx, cx, h - cy, fontPx);
     else ctx.fillText(word, cx, h - cy);
     ctx.restore();
     const tex = gl.createTexture();
