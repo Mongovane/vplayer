@@ -473,8 +473,17 @@ function syncInkFluid() {
     inkFluid = initInkFluid($('inkFluid'), {
       brand: currentBrandHex(),
       glyphText: 'VANE',
-      // Desktop stage sits left of the panel; centre the word on the stage.
-      glyphCx: () => (window.innerWidth > 900 ? 0.31 : 0.5),
+      glyphStyle: 'script',
+      alphaCap: 0.58,
+      // Desktop: word shrinks to the stage column so the side panel never
+      // covers it; centre on the stage (shell max 1240px, stage ~23.5%).
+      // Mobile/PWA size and centring unchanged.
+      glyphCx: () => {
+        if (window.innerWidth <= 900) return 0.5;
+        const shellW = Math.min(window.innerWidth, 1240);
+        return ((window.innerWidth - shellW) / 2 + shellW * 0.235) / window.innerWidth;
+      },
+      glyphScale: () => (window.innerWidth > 900 ? 0.42 : 1),
       shouldPause: () =>
         el.lyricOverlay.classList.contains('is-open') ||
         el.settingsScrim.classList.contains('is-open') ||
@@ -8594,7 +8603,7 @@ async function boot() {
   // draws the real active track + cover rather than "Nothing on the air".
   setMainStageMode(mainStageMode);
 
-  const APP_BUILD_VER = 'V186';
+  const APP_BUILD_VER = 'V187';
   const verBadgeEarly = document.querySelector('#settingsScrim .vr');
   if (verBadgeEarly) {
     verBadgeEarly.textContent = `VANE · ${APP_BUILD_VER}`;
@@ -8822,7 +8831,7 @@ async function boot() {
       if (ctrlUrl.includes(`v=${APP_BUILD_VER.toLowerCase()}`)) return;
       markUpdateReady();
     });
-    navigator.serviceWorker.register('/sw.js?v=v186', { updateViaCache: 'none' }).then((reg) => {
+    navigator.serviceWorker.register('/sw.js?v=v187', { updateViaCache: 'none' }).then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
   }
