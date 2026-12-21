@@ -56,12 +56,6 @@ for (const [w, h] of [[1280, 800], [390, 844], [800, 360]]) {
   ok(g.cx === w / 2 && g.cy < h / 2, `${w}x${h} glyph centred above middle`);
 }
 ok(glyphLayout(1000, 600, '').word === 'VANE', 'empty glyph falls back to VANE');
-// desktop shrink: scale shrinks the word, mobile scale=1 is untouched
-const full = glyphLayout(1440, 900, 'VANE', 1);
-const shrunk = glyphLayout(1440, 900, 'VANE', 0.42);
-ok(Math.abs(shrunk.fontPx - full.fontPx * 0.42) < 0.01, 'glyph scale 0.42 shrinks desktop word');
-ok(glyphLayout(390, 844, 'VANE', 1).fontPx === glyphLayout(390, 844, 'VANE').fontPx, 'mobile glyph size unchanged');
-ok(glyphLayout(1440, 900, 'VANE', 99).fontPx <= full.fontPx * 1.2 + 0.01, 'glyph scale clamped');
 ok(glyphLayout(1000, 600, 'ABCDEFGHIJ').word.length === 8, 'glyph word capped');
 
 console.log(`fluid-ink: ${passed} assertions passed`);

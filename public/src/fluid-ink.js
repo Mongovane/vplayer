@@ -113,12 +113,11 @@ export function idleFade(elapsedMs) {
  * Glyph mask layout: the word spans most of the width, centred a little
  * above middle where the stage sits. Pure so tests can pin the geometry.
  */
-export function glyphLayout(width, height, text = 'VANE', scale = 1) {
+export function glyphLayout(width, height, text = 'VANE') {
   const word = String(text || 'VANE').slice(0, 8) || 'VANE';
   const targetWidth = width * (width < 560 ? 0.86 : 0.68);
   // 0.72em average advance for heavy grotesque caps, plus letter-spacing.
-  const fontPx = Math.min(targetWidth / (word.length * 0.78), height * 0.34)
-    * Math.min(1.2, Math.max(0.3, scale || 1));
+  const fontPx = Math.min(targetWidth / (word.length * 0.78), height * 0.34);
   return { word, fontPx, cx: width / 2, cy: height * 0.44, letterSpacingPx: fontPx * 0.06 };
 }
 
@@ -396,8 +395,7 @@ export function initInkFluid(canvas, opts = {}) {
     cv.width = w; cv.height = h;
     const ctx = cv.getContext('2d');
     if (!ctx) return;
-    const scale = typeof opts.glyphScale === 'function' ? opts.glyphScale() : (opts.glyphScale ?? 1);
-    const layout = glyphLayout(w, h, glyphText, scale);
+    const layout = glyphLayout(w, h, glyphText);
     const { word, fontPx, cy, letterSpacingPx } = layout;
     const cxFrac = typeof opts.glyphCx === 'function' ? opts.glyphCx() : (opts.glyphCx ?? 0.5);
     const cx = w * Math.min(0.85, Math.max(0.15, cxFrac));
