@@ -131,6 +131,39 @@ export function glyphLayout(width, height, text = 'VANE') {
   return { word, fontPx, cx: width / 2, cy: height * 0.44, letterSpacingPx: fontPx * 0.06 };
 }
 
+/**
+ * Editorial stacked layout (e.g. ["VA", "NE"]) constrained strictly inside
+ * the provided stage box (normalised 0..1 coordinates) so desktop side panels
+ * never clip the ink lettering. Pure so tests can pin the geometry.
+ */
+export function stackedGlyphLayout(width, height, lines = ['VA', 'NE'], box = null) {
+  const cleanLines = (Array.isArray(lines) && lines.length ? lines : ['VA', 'NE'])
+    .map((l) => String(l || '').trim())
+    .filter(Boolean)
+    .slice(0, 4);
+  const bx = clamp(Number(box?.left ?? 0), 0, 0.9);
+  const by = clamp(Number(box?.top ?? 0.06), 0, 0.85);
+  const bw = clamp(Number(box?.width ?? 1), 0.16, 1 - bx);
+  const bh = clamp(Number(box?.height ?? 0.84), 0.2, 1 - by);
+  const boxW = width * bw;
+  const boxH = height * bh;
+  const maxChars = Math.max(1, ...cleanLines.map((l) => l.length));
+  const byWidth = (boxW * 0.78) / (maxChars * 0.79);
+  const byHeight = (boxH * 0.72) / (cleanLines.length * 0.92);
+  const fontPx = Math.max(18, Math.min(byWidth, byHeight));
+  const lineHeight = fontPx * 0.88;
+  const cx = (bx + bw * 0.5) * width;
+  const cy = (by + bh * 0.5) * height;
+  return {
+    lines: cleanLines,
+    fontPx,
+    lineHeight,
+    cx,
+    cy,
+    letterSpacingPx: fontPx * 0.08,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Shaders (GLSL ES 3.0)
 // ---------------------------------------------------------------------------
@@ -326,6 +359,10 @@ export function initInkFluid(canvas, opts = {}) {
   };
 
   let lastGlyphCxFrac = null;
+  let lastGlyphBoxKey = '';
+  let lastAudioMode = 'idle';
+  let prevBass = 0;
+  let lastBeatRippleAt = 0;
   let darkMode = Boolean(opts.dark);
   let palette = deriveInkPalette(opts.brand || '#9161c6', { dark: darkMode });
   let palettePos = 0; // cycles slowly with distance travelled
@@ -400,33 +437,65 @@ export function initInkFluid(canvas, opts = {}) {
   let dye; let velocity; let divergence; let curlFbo; let pressure; let bloomA; let bloomB;
   let glyphMask = null;
   let glyphText = opts.glyphText === null ? '' : String(opts.glyphText || 'VANE');
+  let glyphLines = Array.isArray(opts.glyphLines) && opts.glyphLines.length ? opts.glyphLines : null;
   let glyphStrength = 0; // 0..1, ramps in while active, out when idle
+
+  function getBoxKey() {
+    if (typeof opts.glyphBox !== 'function') return '';
+    const b = opts.glyphBox();
+    if (!b) return '';
+    return [b.left, b.top, b.width, b.height].map((v) => Math.round((Number(v) || 0) * 100)).join(':');
+  }
 
   function buildGlyphMask(w, h) {
     if (glyphMask) { gl.deleteTexture(glyphMask.tex); glyphMask = null; }
-    if (!glyphText) return;
+    if (!glyphText && !glyphLines?.length) return;
     const cv = document.createElement('canvas');
     cv.width = w; cv.height = h;
     const ctx = cv.getContext('2d');
     if (!ctx) return;
-    const layout = glyphLayout(w, h, glyphText);
-    const { word, fontPx, cy, letterSpacingPx } = layout;
-    const cxFrac = typeof opts.glyphCx === 'function' ? opts.glyphCx() : (opts.glyphCx ?? 0.5);
-    lastGlyphCxFrac = cxFrac;
-    const cx = w * Math.min(0.85, Math.max(0.15, cxFrac));
     ctx.fillStyle = '#fff';
     // Soft mask edge: letters should read as condensed ink, not a sticker.
-    ctx.shadowColor = 'rgba(255,255,255,0.9)';
-    ctx.shadowBlur = Math.max(2, fontPx * 0.045);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    try { ctx.letterSpacing = `${letterSpacingPx}px`; } catch { /* older engines */ }
-    ctx.font = `800 ${fontPx}px system-ui, -apple-system, "Segoe UI", sans-serif`;
     // Canvas y is down, GL uv y is up: flip by drawing mirrored.
     ctx.save();
     ctx.translate(0, h);
     ctx.scale(1, -1);
-    ctx.fillText(word, cx, h - cy);
+    if (glyphLines?.length && typeof opts.glyphBox === 'function') {
+      const box = opts.glyphBox();
+      lastGlyphBoxKey = getBoxKey();
+      const layout = stackedGlyphLayout(w, h, glyphLines, box);
+      ctx.shadowColor = 'rgba(255,255,255,0.9)';
+      ctx.shadowBlur = Math.max(2, layout.fontPx * 0.045);
+      try { ctx.letterSpacing = `${layout.letterSpacingPx}px`; } catch { /* older engines */ }
+      ctx.font = `800 ${layout.fontPx}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+      const startY = layout.cy - ((layout.lines.length - 1) * layout.lineHeight) / 2;
+      layout.lines.forEach((line, idx) => {
+        ctx.fillText(line, layout.cx, h - (startY + idx * layout.lineHeight));
+      });
+    } else if (glyphLines?.length) {
+      const layout = stackedGlyphLayout(w, h, glyphLines, null);
+      ctx.shadowColor = 'rgba(255,255,255,0.9)';
+      ctx.shadowBlur = Math.max(2, layout.fontPx * 0.045);
+      try { ctx.letterSpacing = `${layout.letterSpacingPx}px`; } catch { /* older engines */ }
+      ctx.font = `800 ${layout.fontPx}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+      const startY = layout.cy - ((layout.lines.length - 1) * layout.lineHeight) / 2;
+      layout.lines.forEach((line, idx) => {
+        ctx.fillText(line, layout.cx, h - (startY + idx * layout.lineHeight));
+      });
+    } else {
+      const layout = glyphLayout(w, h, glyphText);
+      const { word, fontPx, cy, letterSpacingPx } = layout;
+      const cxFrac = typeof opts.glyphCx === 'function' ? opts.glyphCx() : (opts.glyphCx ?? 0.5);
+      lastGlyphCxFrac = cxFrac;
+      const cx = w * Math.min(0.85, Math.max(0.15, cxFrac));
+      ctx.shadowColor = 'rgba(255,255,255,0.9)';
+      ctx.shadowBlur = Math.max(2, fontPx * 0.045);
+      try { ctx.letterSpacing = `${letterSpacingPx}px`; } catch { /* older engines */ }
+      ctx.font = `800 ${fontPx}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+      ctx.fillText(word, cx, h - cy);
+    }
     ctx.restore();
     const tex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, tex);
@@ -634,7 +703,12 @@ export function initInkFluid(canvas, opts = {}) {
       return;
     }
     if (!sized) resize();
-    else if (dye && typeof opts.glyphCx === 'function') {
+    else if (dye && typeof opts.glyphBox === 'function') {
+      const nextKey = getBoxKey();
+      if (nextKey && nextKey !== lastGlyphBoxKey) {
+        buildGlyphMask(dye.read.w, dye.read.h);
+      }
+    } else if (dye && typeof opts.glyphCx === 'function') {
       const nextCx = opts.glyphCx();
       if (lastGlyphCxFrac !== null && Math.abs(nextCx - lastGlyphCxFrac) > 0.02) {
         buildGlyphMask(dye.read.w, dye.read.h);
@@ -678,9 +752,43 @@ export function initInkFluid(canvas, opts = {}) {
       if (++slowFrames > 45) { tier++; slowFrames = 0; }
     } else slowFrames = Math.max(0, slowFrames - 1);
 
+    const audio = !coarse && typeof opts.getAudio === 'function' ? opts.getAudio() : null;
+    const audioActive = Boolean(audio?.active);
+    lastAudioMode = audioActive ? (audio.mode || 'pulse') : 'idle';
     const idleMs = now - lastInput;
-    const fade = idleFade(idleMs);
-    if (fade.clear) { sleep(true); return; }
+    const fade = audioActive ? { dissipation: 0.92, opacity: 1, clear: false } : idleFade(idleMs);
+    if (!audioActive && fade.clear) { sleep(true); return; }
+
+    if (audioActive && now - lastBeatRippleAt > 240) {
+      const bass = clamp(Number(audio.bass) || 0, 0, 1);
+      const kick = audio.mode === 'fft'
+        ? (bass > 0.28 && bass - prevBass > 0.048)
+        : (bass > 0.28 && now - lastBeatRippleAt > 1250);
+      prevBass = bass;
+      if (kick) {
+        lastBeatRippleAt = now;
+        const box = typeof opts.glyphBox === 'function' ? opts.glyphBox() : null;
+        const rx = box ? clamp(box.left + box.width * 0.5, 0.15, 0.85) : 0.31;
+        const ry = box ? clamp(1 - (box.top + box.height * 0.5), 0.2, 0.8) : 0.52;
+        const lobes = audio.mode === 'fft' ? 6 : 4;
+        const forceMag = audio.mode === 'fft' ? (480 + bass * 680) : 340;
+        const angleOff = Math.random() * Math.PI * 2;
+        for (let i = 0; i < lobes; i++) {
+          const a = angleOff + (i / lobes) * Math.PI * 2;
+          pending.push({
+            x: rx + Math.cos(a) * 0.055,
+            y: ry + Math.sin(a) * 0.08,
+            dx: (Math.cos(a) * forceMag) / CFG.force,
+            dy: (Math.sin(a) * forceMag) / CFG.force,
+            density: audio.mode === 'fft' ? (0.28 + bass * 0.32) : 0.22,
+            radiusMul: 0.72,
+          });
+        }
+        palettePos += 0.28 + (Number(audio.centroid) || 0.5) * 0.55;
+      }
+    } else if (!audioActive) {
+      prevBass = 0;
+    }
 
     // Apply queued pointer splats, interpolating along each segment so a
     // fast sweep lays a continuous ribbon instead of a dotted line.
@@ -706,25 +814,29 @@ export function initInkFluid(canvas, opts = {}) {
     if (tier < 2 || frames % 2 === 0) step(dt, fade.dissipation, iters);
     // Letters condense while the pointer has been active recently, then
     // release so the idle timeline can dissolve everything back to grid.
-    const glyphTarget = glyphMask && idleMs < 1800 ? 1 : 0;
+    const vocalMid = audioActive ? clamp(Number(audio.mid) || 0, 0, 1) : 0;
+    const trebleLift = audioActive ? clamp(Number(audio.treble) || 0, 0, 1) : 0;
+    const pointerTarget = idleMs < 1800 ? 1 : 0;
+    const audioTarget = audioActive ? clamp(0.42 + vocalMid * 0.5, 0.42, 0.88) : 0;
+    const glyphTarget = glyphMask ? Math.max(pointerTarget, audioTarget) : 0;
     // Real elapsed time, not sim dt: on a slow GPU the letters must still
     // form in about a second of activity, not a second of sim frames.
     const realDt = Math.min(frameMs / 1000, 0.1);
-    glyphStrength += (glyphTarget - glyphStrength) * Math.min(1, realDt * (glyphTarget ? 1.6 : 2.4));
+    glyphStrength += (glyphTarget - glyphStrength) * Math.min(1, realDt * (glyphTarget ? 1.8 : 2.4));
     if (glyphMask && glyphStrength > 0.01) {
       const u = use('glyph', dye.write);
       gl.uniform1i(u.uDye, dye.read.bind(0));
       gl.uniform1i(u.uMask, glyphMask.bind(1));
-      const c = palette[0];
+      const c = audioActive ? currentColor() : palette[0];
       gl.uniform3f(u.uColor, c[0], c[1], c[2]);
-      gl.uniform1f(u.uRate, (1 - Math.exp(-realDt * 2.1)) * glyphStrength);
+      gl.uniform1f(u.uRate, (1 - Math.exp(-realDt * (audioActive ? 2.4 : 2.1))) * glyphStrength);
       gl.uniform1f(u.uOutsideFade, (1 - Math.exp(-realDt * 0.9)) * glyphStrength);
       blit(dye.write);
       dye.swap();
     }
     light.x += (light.tx - light.x) * 0.08;
     light.y += (light.ty - light.y) * 0.08;
-    render(fade.opacity, tier === 0 ? 0.12 : 0);
+    render(fade.opacity, tier === 0 ? (0.12 + trebleLift * 0.08) : 0);
     frames++;
   }
 
@@ -840,7 +952,21 @@ export function initInkFluid(canvas, opts = {}) {
   return {
     setGlyphText(text) {
       glyphText = text === null ? '' : String(text || 'VANE');
+      glyphLines = null;
       if (dye) buildGlyphMask(dye.read.w, dye.read.h);
+    },
+    setGlyphLines(lines) {
+      glyphLines = Array.isArray(lines) && lines.length ? lines : null;
+      if (dye) buildGlyphMask(dye.read.w, dye.read.h);
+    },
+    wakeForAudio() {
+      if (destroyed || coarse || running) return;
+      if (document.hidden || opts.shouldPause?.()) return;
+      const a = typeof opts.getAudio === 'function' ? opts.getAudio() : null;
+      if (a?.active) {
+        lastInput = performance.now() - 2000;
+        wake();
+      }
     },
     setBrand(hex, nextDark) {
       if (typeof nextDark === 'boolean') darkMode = nextDark;
@@ -864,7 +990,8 @@ export function initInkFluid(canvas, opts = {}) {
         frameEmaMs: Math.round(frameEma * 10) / 10,
         idleMs: lastInput ? Math.round(performance.now() - lastInput) : null,
         state: canvas.dataset.inkState || 'idle',
-        glyph: glyphText || null,
+        audioMode: lastAudioMode,
+        glyph: glyphLines ? glyphLines.join('/') : (glyphText || null),
         glyphStrength: Math.round(glyphStrength * 100) / 100,
         dye: dye ? [dye.read.w, dye.read.h] : null,
         sim: velocity ? [velocity.read.w, velocity.read.h] : null,

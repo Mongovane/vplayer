@@ -478,6 +478,20 @@ function currentBrandHex() {
   return v || '#b9343c';
 }
 
+function computeInkGlyphBox() {
+  const vw = window.innerWidth || 1;
+  const vh = window.innerHeight || 1;
+  if (vw <= 900) {
+    return { left: 0.04, top: 0.08, width: 0.92, height: 0.72 };
+  }
+  const panelRect = el.panel?.getBoundingClientRect?.();
+  const safeRight = panelRect && panelRect.width > 120 && panelRect.left > 240
+    ? panelRect.left - 18
+    : vw * 0.56;
+  const widthFrac = Math.max(0.28, Math.min(0.62, safeRight / vw));
+  return { left: 0.02, top: 0.08, width: widthFrac - 0.02, height: 0.78 };
+}
+
 let cursorAuraReady = false;
 function syncInkFluid() {
   inkFluidWanted = store.get().inkFluid !== false;
@@ -494,8 +508,11 @@ function syncInkFluid() {
       brand: currentBrandHex(),
       dark: document.documentElement.dataset.passSkin !== 'true',
       glyphText: 'VANE',
-      // Desktop stage sits left of the panel; centre the word on the stage.
-      glyphCx: () => (window.innerWidth > 900 ? 0.31 : 0.5),
+      glyphLines: window.innerWidth > 900 ? ['VA', 'NE'] : null,
+      glyphBox: computeInkGlyphBox,
+      // Mobile fallback centre
+      glyphCx: () => 0.5,
+      getAudio: () => (window.innerWidth > 900 ? engine.audioEnergy?.() : null),
       shouldPause: () =>
         el.lyricOverlay.classList.contains('is-open') ||
         el.settingsScrim.classList.contains('is-open') ||
@@ -503,6 +520,7 @@ function syncInkFluid() {
         (isNarrow() && el.panel.classList.contains('is-up')),
     });
     if (inkFluid && location.search.includes('inkdebug')) window.__inkFluid = inkFluid;
+    if (inkFluid && store.get().playing && window.innerWidth > 900) inkFluid.wakeForAudio?.();
     // No fluid (old GPU / reduced motion): fall back to the cursor aura.
     if (!inkFluid) initCursorAura();
   };
@@ -9067,7 +9085,20 @@ async function boot() {
   // draws the real active track + cover rather than "Nothing on the air".
   setMainStageMode(mainStageMode);
 
-  const APP_BUILD_VER = 'V189';
+  store.on(['playing'], () => {
+    if (store.get().playing && window.innerWidth > 900) {
+      inkFluid?.wakeForAudio?.();
+    }
+  });
+  let lastInkDesktop = window.innerWidth > 900;
+  window.addEventListener('resize', () => {
+    const isDesk = window.innerWidth > 900;
+    if (isDesk !== lastInkDesktop) {
+      lastInkDesktop = isDesk;
+      inkFluid?.setGlyphLines?.(isDesk ? ['VA', 'NE'] : null);
+    }
+  }, { passive: true });
+  const APP_BUILD_VER = 'V190';
   const verBadgeEarly = document.querySelector('#settingsScrim .vr');
   if (verBadgeEarly) {
     verBadgeEarly.textContent = `VANE · ${APP_BUILD_VER}`;
@@ -9295,7 +9326,7 @@ async function boot() {
       if (ctrlUrl.includes(`v=${APP_BUILD_VER.toLowerCase()}`)) return;
       markUpdateReady();
     });
-    navigator.serviceWorker.register('/sw.js?v=v189', { updateViaCache: 'none' }).then((reg) => {
+    navigator.serviceWorker.register('/sw.js?v=v190', { updateViaCache: 'none' }).then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
   }

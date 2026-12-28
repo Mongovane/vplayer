@@ -267,6 +267,131 @@ export function spectrum() {
   return freq;
 }
 
+/* --------------------- safe desktop FFT tap (captureStream) --------------------- */
+// Uses captureStream() WITHOUT createMediaElementSource or crossOrigin='anonymous'
+// so external CDNs never fail CORS and iOS lock-screen audio is never hijacked.
+let fftCtx = null;
+let fftAnalyser = null;
+let fftSource = null;
+let fftStreamUrl = '';
+let fftBins = new Uint8Array(128);
+let fftFailed = false;
+let lastLyricPulseIdx = -1;
+let lastLyricPulseAt = 0;
+
+function isSameOriginAudio(url) {
+  const str = String(url || '');
+  if (!str) return false;
+  if (str.startsWith('blob:')) return true;
+  if (str.startsWith('/')) return true;
+  try {
+    return new URL(str, location.href).origin === location.origin;
+  } catch {
+    return false;
+  }
+}
+
+function disconnectFftTap() {
+  try { fftSource?.disconnect(); } catch {}
+  fftSource = null;
+  fftStreamUrl = '';
+  if (fftCtx?.state === 'running') {
+    fftCtx.suspend?.().catch(() => {});
+  }
+}
+
+function ensureFftTap() {
+  if (IS_IOS || fftFailed || document.hidden) return false;
+  if (!isSameOriginAudio(currentUrl) || audio.paused) {
+    disconnectFftTap();
+    return false;
+  }
+  const captureFn = audio.captureStream || audio.mozCaptureStream;
+  if (typeof captureFn !== 'function') return false;
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!Ctx) return false;
+  try {
+    if (!fftCtx) {
+      fftCtx = new Ctx();
+      fftAnalyser = fftCtx.createAnalyser();
+      fftAnalyser.fftSize = 256;
+      fftAnalyser.smoothingTimeConstant = 0.78;
+      fftBins = new Uint8Array(fftAnalyser.frequencyBinCount);
+    }
+    if (fftCtx.state === 'suspended') {
+      fftCtx.resume?.().catch(() => {});
+    }
+    if (!fftSource || fftStreamUrl !== currentUrl) {
+      try { fftSource?.disconnect(); } catch {}
+      const stream = captureFn.call(audio);
+      if (!stream || !stream.getAudioTracks?.().length) return false;
+      fftSource = fftCtx.createMediaStreamSource(stream);
+      fftSource.connect(fftAnalyser); // Deliberately NOT connected to destination
+      fftStreamUrl = currentUrl;
+    }
+    return fftCtx.state === 'running';
+  } catch {
+    fftFailed = true;
+    disconnectFftTap();
+    return false;
+  }
+}
+
+/**
+ * Normalised audio energy for desktop ink reactivity.
+ * Returns mode: 'fft' (real captureStream spectrum on same-origin tracks),
+ * 'pulse' (zero-CORS gentle lyric/harmonic breathing on external CDN tracks),
+ * or 'idle' (paused, hidden, keepAlive, or iOS).
+ */
+export function audioEnergy() {
+  if (IS_IOS || document.hidden || keepAlive || audio.paused || !store.get().playing) {
+    if (fftCtx?.state === 'running') disconnectFftTap();
+    return { active: false, mode: 'idle', bass: 0, mid: 0, treble: 0, centroid: 0.5 };
+  }
+
+  if (ensureFftTap() && fftAnalyser) {
+    fftAnalyser.getByteFrequencyData(fftBins);
+    let bassSum = 0;
+    let midSum = 0;
+    let trebleSum = 0;
+    let weighted = 0;
+    let total = 0;
+    for (let i = 1; i <= 6; i++) bassSum += fftBins[i] || 0;
+    for (let i = 7; i <= 28; i++) midSum += fftBins[i] || 0;
+    for (let i = 29; i <= 70; i++) trebleSum += fftBins[i] || 0;
+    for (let i = 1; i <= 70; i++) {
+      const v = fftBins[i] || 0;
+      weighted += v * i;
+      total += v;
+    }
+    if (total > 24) {
+      return {
+        active: true,
+        mode: 'fft',
+        bass: Math.min(1, bassSum / (6 * 255)),
+        mid: Math.min(1, midSum / (22 * 255)),
+        treble: Math.min(1, trebleSum / (42 * 255)),
+        centroid: Math.max(0, Math.min(1, weighted / (total * 70))),
+      };
+    }
+  }
+
+  // Smooth lyric-phrasing & harmonic fallback when external CDN lacks CORS or Safari lacks captureStream
+  const now = performance.now();
+  const s = store.get();
+  if (s.lyricIndex !== lastLyricPulseIdx) {
+    lastLyricPulseIdx = s.lyricIndex;
+    lastLyricPulseAt = now;
+  }
+  const lyricBump = Math.exp(-Math.max(0, now - lastLyricPulseAt) / 650) * 0.24;
+  const t = now * 0.001;
+  const bass = Math.min(1, 0.16 + 0.18 * Math.pow(0.5 + 0.5 * Math.sin(t * 2.15), 2) + lyricBump);
+  const mid = Math.min(1, 0.26 + 0.2 * (0.5 + 0.5 * Math.sin(t * 1.13 + 0.9)) + lyricBump * 0.8);
+  const treble = Math.min(1, 0.14 + 0.16 * (0.5 + 0.5 * Math.sin(t * 3.4 + 1.8)));
+  const centroid = 0.35 + 0.35 * (0.5 + 0.5 * Math.sin(t * 0.42));
+  return { active: true, mode: 'pulse', bass, mid, treble, centroid };
+}
+
 /* -------------------------------- wake lock -------------------------------- */
 
 async function holdScreen(active) {
@@ -1491,6 +1616,7 @@ export async function toggle() {
     clearStartWatchdog();
     wantPlay = false;
     audio.pause();
+    disconnectFftTap();
     releaseAudioSession();
     if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
   }
@@ -1517,6 +1643,7 @@ export function stop() {
   }
   audio.loop = false;
   try { audio.pause(); } catch {}
+  disconnectFftTap();
   releaseAudioSession();
   store.set({ playing: false, loading: false, playbackError: '' });
   holdScreen(false);
