@@ -214,6 +214,10 @@ const el = {
   batchPreviewCount: $('batchPreviewCount'),
   batchPreviewList: $('batchPreviewList'),
   batchCountLabel: $('batchCountLabel'),
+  batchProgress: $('batchProgress'),
+  batchProgressFill: $('batchProgressFill'),
+  batchProgressPct: $('batchProgressPct'),
+  batchReport: $('batchReport'),
   batchImportBtn: $('batchImportBtn'),
   batchClearBtn: $('batchClearBtn'),
   batchInput: $('batchInput'),
@@ -1944,7 +1948,7 @@ function removeAt(index) {
   else if (wasCurrent) nextIdx = Math.min(index, tracks.length - 1);
 
   if (!tracks.length) {
-    engine.element()?.pause?.();
+    engine.stop?.();
     store.set({
       tracks: [],
       index: -1,
@@ -3836,10 +3840,12 @@ async function loadPlaylistFromInput() {
     return;
   }
 
+  el.loadPlaylistBtn.disabled = true;
   el.loadPlaylistBtn.textContent = '…';
   try {
     const pl = await api.playlist(id, {
       onFresh: (fresh) => {
+        if (String(store.get().playlistId || '') !== String(id)) return;
         store.set({ tracks: fresh.tracks });
         queueList.render(true);
         toast('歌单已更新');
@@ -3853,6 +3859,7 @@ async function loadPlaylistFromInput() {
   } catch (err) {
     toast(err.message, 'error');
   } finally {
+    el.loadPlaylistBtn.disabled = false;
     el.loadPlaylistBtn.textContent = '载入';
   }
 }
@@ -3862,6 +3869,7 @@ async function ingestFile(file) {
   try {
     const parsed = api.normalizeImport(await file.text());
     loadTracks(parsed.tracks, { name: parsed.name });
+    if (el.batchImportScrim?.classList.contains('is-open')) closeScrim(el.batchImportScrim);
     closeScrim(el.settingsScrim);
     toast(`${parsed.name} · ${parsed.tracks.length} 首`);
   } catch (err) {
@@ -4190,7 +4198,12 @@ function bindKeys() {
         }
         // One layer at a time. Closing a dialog and collapsing the sheet on the
         // same press meant losing two things when you meant to lose one.
-        const openScrimEl = [el.settingsScrim].find((x) => x.classList.contains('is-open'));
+        const openScrimEl = [
+          $('verScrim'),
+          $('ingestScrim'),
+          el.batchImportScrim,
+          el.settingsScrim,
+        ].find((x) => x?.classList?.contains('is-open'));
         if (openScrimEl) closeScrim(openScrimEl);
         else raisePanel(false);
         break;
@@ -6013,7 +6026,7 @@ function bindEvents() {
     clearQueueArmed = false;
     el.queueClearBtn.classList.remove('is-armed');
     el.queueClearBtn.textContent = '清空';
-    engine.element()?.pause?.();
+    engine.stop?.();
     store.set({
       tracks: [],
       upNext: [],
@@ -7435,27 +7448,65 @@ function bindEvents() {
       .map((l) => l.trim().replace(/^\s*(?:\d{1,3}[.、)\]]\s*|[•·*]\s+)/, '').trim())
       .filter((l) => l && !l.startsWith('#'));
 
+    // ---- Format 1.5: Tracklist with leading timestamps ("3:56 阿杜 撕夜", "[01:02:30] 刀郎 2002年的第一场雪") ----
+    const tsRe = /^\s*\[?\d{1,2}[:：]\d{2}(?:[:：]\d{2})?\]?\s*[-–—·.:：]?\s*/;
+    const parseOneLine = (line, forceSpaceArtistTitle = false) => {
+      const hadTs = tsRe.test(line);
+      const body = line.replace(tsRe, '').trim();
+      if (!body) return null;
+      if (/\s*[-–—]\s/.test(body)) {
+        const parts = body.split(/\s*[-–—]\s/);
+        return { name: parts[0].trim(), artist: parts.slice(1).join(' - ').trim() };
+      }
+      if (hadTs || forceSpaceArtistTitle) {
+        const toks = body.split(/\s+/).filter(Boolean);
+        if (toks.length >= 2) {
+          // Tracklists like "3:56 阿杜 撕夜" or "17:23 刀郎 2002年的第一场雪" list Artist first, then Title.
+          return { artist: toks[0].trim(), name: toks.slice(1).join(' ').trim() };
+        }
+      }
+      return { name: body, artist: '', hadTs };
+    };
+
+    const tsCount = lines.filter((l) => tsRe.test(l)).length;
+    if (tsCount >= Math.max(1, Math.floor(lines.length * 0.3))) {
+      return lines
+        .map((l) => parseOneLine(l, false))
+        .filter((x) => x && x.name)
+        .map(({ name, artist }) => ({ name, artist }));
+    }
+
     // ---- Format 2: "歌名 - 歌手" lines ----
-    if (lines.filter(l => /\s*[-–—]\s/.test(l)).length > lines.length * 0.3) {
-      return lines.map(l => {
-        const parts = l.split(/\s*[-–—]\s/);
-        return { name: parts[0].trim(), artist: parts[1]?.trim() || '' };
-      });
+    if (lines.filter((l) => /\s*[-–—]\s/.test(l)).length > lines.length * 0.3) {
+      return lines
+        .map((l) => parseOneLine(l, false))
+        .filter((x) => x && x.name)
+        .map(({ name, artist }) => ({ name, artist }));
+    }
+
+    // ---- Format 2.5: Clean "歌手 歌名" whitespace-separated lines (2+ tokens, no noise) ----
+    const noise = /^(Hi-Res|SQ|VIP|HQ|标准|无损|独家|MV|\d+首歌曲?|\d+万|播放|下载|收藏|分享|更多|\.\.\.|\d+:\d+|评论|歌词)$/i;
+    const cleaned = lines.filter((l) => !noise.test(l) && l.length > 1 && l.length < 80);
+    const spaceSplitCount = cleaned.filter((l) => l.split(/\s+/).filter(Boolean).length === 2).length;
+    if (cleaned.length >= 2 && spaceSplitCount >= cleaned.length * 0.6) {
+      return cleaned
+        .map((l) => parseOneLine(l, true))
+        .filter((x) => x && x.name)
+        .map(({ name, artist }) => ({ name, artist }));
     }
 
     // ---- Format 3: raw webpage text ----
-    const noise = /^(Hi-Res|SQ|VIP|HQ|标准|无损|独家|MV|\d+首歌曲?|\d+万|播放|下载|收藏|分享|更多|\.\.\.|\d+:\d+|评论|歌词)$/i;
-    const cleaned = lines.filter(l => !noise.test(l) && l.length > 1 && l.length < 80);
     const songs = [];
     let i = 0;
     while (i < cleaned.length) {
       const name = cleaned[i];
       const next = cleaned[i + 1];
-      if (next && next.length < name.length * 1.5 && !next.includes('(') && !next.includes('（') && !/^\d/.test(next)) {
+      if (next && next.length < name.length * 1.5 && !next.includes('(') && !next.includes('（') && !/^\d/.test(next) && !tsRe.test(name)) {
         songs.push({ name, artist: next });
         i += 2;
       } else {
-        songs.push({ name, artist: '' });
+        const one = parseOneLine(name, false);
+        if (one?.name) songs.push({ name: one.name, artist: one.artist });
         i += 1;
       }
     }
@@ -7465,73 +7516,140 @@ function bindEvents() {
   let batchRunning = false;
   let batchCancel = false;
 
+  const normBatchKey = (str) =>
+    String(str || '')
+      .toLowerCase()
+      .replace(/[（(\[【][^）)\]】]*[）)\]】]/g, '')
+      .replace(/[\s\u00a0·・'"`~!?,.;:，。！？、：；“”‘’\-–—\/&]/g, '')
+      .trim();
+
+  const artistTokensMatch = (wantArtist, candArtist) => {
+    const want = String(wantArtist || '').split(/[\/,，、&;]/).map(normBatchKey).filter(Boolean);
+    const cand = String(candArtist || '').split(/[\/,，、&;]/).map(normBatchKey).filter(Boolean);
+    if (!want.length || !cand.length) return false;
+    return want.some((w) => cand.some((c) => c === w || (w.length >= 2 && (c.includes(w) || w.includes(c)))));
+  };
+
+  const trackDedupKey = (name, artist) => `${normBatchKey(name)}::${normBatchKey(artist)}`;
+
+  const setBatchProgress = (done, total) => {
+    if (!el.batchProgress || !el.batchProgressFill || !el.batchProgressPct) return;
+    if (total <= 0) {
+      el.batchProgress.hidden = true;
+      el.batchProgressFill.style.width = '0%';
+      el.batchProgressPct.textContent = '0%';
+      return;
+    }
+    const pct = Math.max(0, Math.min(100, Math.round((done / total) * 100)));
+    el.batchProgress.hidden = false;
+    el.batchProgressFill.style.width = `${pct}%`;
+    el.batchProgressPct.textContent = `${pct}%`;
+  };
+
+  const pickBestBatchMatch = (results, query, artist) => {
+    if (!Array.isArray(results) || !results.length) return null;
+    const qNorm = normBatchKey(query);
+    if (artist) {
+      const exactBoth = results.find((r) => normBatchKey(r.name) === qNorm && artistTokensMatch(artist, r.artist));
+      if (exactBoth) return exactBoth;
+      const containsBoth = results.find((r) => {
+        const rn = normBatchKey(r.name);
+        return rn && qNorm && (rn.includes(qNorm) || qNorm.includes(rn)) && artistTokensMatch(artist, r.artist);
+      });
+      if (containsBoth) return containsBoth;
+      // Never silently insert a cover or unrelated track when the user specified an artist.
+      return null;
+    }
+    const exactTitle = results.find((r) => normBatchKey(r.name) === qNorm);
+    if (exactTitle) return exactTitle;
+    const partialTitle = results.find((r) => {
+      const rn = normBatchKey(r.name);
+      return rn && qNorm && (rn.includes(qNorm) || qNorm.includes(rn));
+    });
+    return partialTitle || null;
+  };
+
   async function batchImport(lines) {
-    const clean = parseLines(lines);
-    if (!clean.length) { toast('没有可导入的歌曲'); return; }
     if (batchRunning) {
       batchCancel = true;
       el.batchImportBtn.textContent = '停止中…';
       el.batchImportBtn.disabled = true;
       return;
     }
+    const clean = parseLines(lines);
+    if (!clean.length) { toast('没有可导入的歌曲'); return; }
     batchRunning = true;
     batchCancel = false;
     el.batchImportBtn.textContent = '停止导入';
     el.batchImportBtn.disabled = false;
+    if (el.batchClearBtn) el.batchClearBtn.disabled = true;
+    if (el.batchReport) {
+      el.batchReport.hidden = true;
+      el.batchReport.textContent = '';
+    }
+    setBatchProgress(0, clean.length);
 
-    // Dedup against both the current queue AND favourites
-    const favKeys = new Set(store.get().favorites.map(f => `${f.name}::${f.artist}`));
-    const queueKeys = new Set(store.get().tracks.map(t => `${t.name}::${t.artist}`));
+    // Dedup against favourites, current queue, AND songs added in this batch (normalized)
+    const favKeys = new Set(store.get().favorites.map((f) => trackDedupKey(f.name, f.artist)));
+    const queueKeys = new Set(store.get().tracks.map((t) => trackDedupKey(t.name, t.artist)));
     const existing = new Set([...favKeys, ...queueKeys]);
 
     const added = [];
-    let skipped = 0, failed = 0;
+    const dupNames = [];
+    const missedNames = [];
     for (let i = 0; i < clean.length; i++) {
       if (batchCancel) break;
       const { name: query, artist } = clean[i];
-      if (!query) { failed++; continue; }
-      el.batchStatus.textContent = `${i + 1}/${clean.length} · 搜索「${query}」…`;
+      const displayLabel = artist ? `${query} - ${artist}` : query;
+      if (!query) {
+        missedNames.push('（空行）');
+        setBatchProgress(i + 1, clean.length);
+        continue;
+      }
+      el.batchStatus.textContent = `${i + 1}/${clean.length} · 正在匹配「${displayLabel}」…`;
       try {
         const searchTerm = artist ? `${query} ${artist}` : query;
-        // Only the selected source by default. The multi-source fallback below
-        // is opt-in because trying every source per track multiplies the API
-        // calls — 419 songs could become up to 1676 upstream requests, which is
-        // what was eating the quota. With it off, it's one call per track.
-        let results = await api.search(searchTerm, store.get().source);
-        if (!results?.length && el.batchMultiSource?.checked) {
-          for (const src of ['163', 'qq', 'kg']) {
-            if (src === store.get().source) continue;
+        const primarySrc = store.get().source;
+        let results = await api.search(searchTerm, primarySrc);
+        let best = pickBestBatchMatch(results, query, artist);
+        if (!best && el.batchMultiSource?.checked) {
+          for (const src of ['kg', '163', 'qq']) {
+            if (src === primarySrc) continue;
             results = await api.search(searchTerm, src);
-            if (results?.length) break;
+            best = pickBestBatchMatch(results, query, artist);
+            if (best) break;
           }
         }
-        if (!results?.length) { failed++; continue; }
-        const exact = results.find((r) => r.name === query && artist && r.artist?.includes(artist));
-        const best = exact || results.find((r) => r.name === query) || results[0];
-        // Remember that we settled for something. Searching "晴天 周杰伦" returns
-        // thirty covers and no Jay Chou recording — the source simply doesn't
-        // carry it — so the import quietly stores a stranger's version. Marking
-        // it here lets the review sheet say so instead of leaving it to be
-        // discovered on playback.
-        if (artist && !exact) best.artistMismatch = artist;
-        const key = `${best.name}::${best.artist}`;
-        if (existing.has(key)) { skipped++; continue; }
+        if (!best) {
+          missedNames.push(displayLabel);
+          setBatchProgress(i + 1, clean.length);
+          continue;
+        }
+        const key = trackDedupKey(best.name, best.artist);
+        if (existing.has(key)) {
+          dupNames.push(`${best.name}${best.artist ? ' - ' + best.artist : ''}`);
+          setBatchProgress(i + 1, clean.length);
+          continue;
+        }
         existing.add(key);
         added.push({ id: best.id, name: best.name, artist: best.artist, album: best.album || '', cover: best.cover || '', source: best.source || '' });
 
-        // Update the queue every 10 tracks so progress is visible
-        if (added.length % 10 === 0) {
-          store.set({ tracks: [...store.get().tracks, ...added.slice(-10)], playlistName: '导入' });
+        // Update the queue every 5 tracks so progress is visible
+        if (added.length % 5 === 0) {
+          store.set({ tracks: [...store.get().tracks, ...added.slice(-5)], playlistName: '导入' });
           queueList.render(true);
           paintContext();
         }
-      } catch { failed++; }
-      await new Promise(r => setTimeout(r, 500));
+      } catch {
+        missedNames.push(displayLabel);
+      }
+      setBatchProgress(i + 1, clean.length);
+      await new Promise((r) => setTimeout(r, 300));
     }
 
     // Final: add remaining tracks to the queue
     if (added.length) {
-      const remainder = added.slice(Math.floor(added.length / 10) * 10);
+      const remainder = added.slice(Math.floor(added.length / 5) * 5);
       if (remainder.length) {
         store.set({ tracks: [...store.get().tracks, ...remainder], playlistName: '导入' });
       }
@@ -7541,23 +7659,39 @@ function bindEvents() {
 
     el.batchImportBtn.disabled = false;
     el.batchImportBtn.textContent = '开始导入';
+    batchRunning = false;
     if (el.batchClearBtn) {
       el.batchClearBtn.disabled = false;
       el.batchClearBtn.hidden = !el.batchInput.value && !el.batchStatus.textContent;
     }
-    batchRunning = false;
+
+    const reportLines = [];
+    if (dupNames.length) reportLines.push(`重复跳过（${dupNames.length}）：${dupNames.slice(0, 10).join('、')}${dupNames.length > 10 ? '…' : ''}`);
+    if (missedNames.length) reportLines.push(`未找到或歌手不符（${missedNames.length}）：${missedNames.slice(0, 10).join('、')}${missedNames.length > 10 ? '…' : ''}`);
+    if (el.batchReport) {
+      if (reportLines.length) {
+        el.batchReport.textContent = reportLines.join('\n');
+        el.batchReport.hidden = false;
+      } else {
+        el.batchReport.textContent = '';
+        el.batchReport.hidden = true;
+      }
+    }
+
+    const summary = `已入队列 ${added.length} 首${dupNames.length ? ` · 重复跳过 ${dupNames.length} 首` : ''}${missedNames.length ? ` · 未匹配 ${missedNames.length} 首` : ''}`;
     if (batchCancel) {
-      el.batchStatus.textContent = `已停止 · ${added.length} 首已加入队列${skipped ? `，跳过 ${skipped} 首重复` : ''}`;
+      el.batchStatus.textContent = `已停止 · ${summary}`;
       toast(`已停止导入 · 已入队列 ${added.length} 首`);
     } else {
-      el.batchStatus.textContent = `完成 · ${added.length} 首已加入队列${skipped ? `，跳过 ${skipped} 首重复` : ''}${failed ? `，${failed} 首未找到` : ''}`;
-      if (added.length) {
-        toast(`${added.length} 首已入队列，可试听后收藏`);
-        // Close import sheet & settings, then show the queue
+      el.batchStatus.textContent = `完成 · ${summary}`;
+      if (added.length && !dupNames.length && !missedNames.length) {
+        toast(`${added.length} 首已全部精准入队列`);
         if (el.batchImportScrim?.classList.contains('is-open')) closeScrim(el.batchImportScrim);
         closeScrim(el.settingsScrim);
         showView('queue');
         raisePanel(true);
+      } else if (added.length) {
+        toast(`已入队列 ${added.length} 首，详情见导入弹窗`);
       }
     }
     batchCancel = false;
@@ -7722,6 +7856,11 @@ function bindEvents() {
     el.batchInput.value = '';
     if (el.batchSingleInput) el.batchSingleInput.value = '';
     if (el.batchStatus) el.batchStatus.textContent = '';
+    if (el.batchReport) {
+      el.batchReport.textContent = '';
+      el.batchReport.hidden = true;
+    }
+    setBatchProgress(0, 0);
     syncBatchClearBtn();
     toast('已清空待导歌单');
   });
@@ -7763,7 +7902,10 @@ function bindEvents() {
     closeScrim(el.settingsScrim);
     stopRequestPoll();
   });
-  el.fileInput.addEventListener('change', (e) => ingestFile(e.target.files?.[0]));
+  el.fileInput.addEventListener('change', (e) => {
+    ingestFile(e.target.files?.[0]);
+    e.target.value = '';
+  });
 
   // ---- lock-screen session hold (iOS only) ----
   //
@@ -8925,7 +9067,7 @@ async function boot() {
   // draws the real active track + cover rather than "Nothing on the air".
   setMainStageMode(mainStageMode);
 
-  const APP_BUILD_VER = 'V188';
+  const APP_BUILD_VER = 'V189';
   const verBadgeEarly = document.querySelector('#settingsScrim .vr');
   if (verBadgeEarly) {
     verBadgeEarly.textContent = `VANE · ${APP_BUILD_VER}`;
@@ -9153,7 +9295,7 @@ async function boot() {
       if (ctrlUrl.includes(`v=${APP_BUILD_VER.toLowerCase()}`)) return;
       markUpdateReady();
     });
-    navigator.serviceWorker.register('/sw.js?v=v188', { updateViaCache: 'none' }).then((reg) => {
+    navigator.serviceWorker.register('/sw.js?v=v189', { updateViaCache: 'none' }).then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
   }

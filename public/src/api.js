@@ -299,7 +299,8 @@ export function search(query, source, signal, resolver, opts = {}) {
   const via = activeResolver(resolver) === 'lx' ? 'lx' : undefined;
   const offset = Number(opts?.offset) > 0 ? String(Math.floor(Number(opts.offset))) : undefined;
   const limit = Number(opts?.limit) > 0 && Number(opts.limit) !== 30 ? String(Math.floor(Number(opts.limit))) : undefined;
-  return call('search', { q: query, source, via, offset, limit }, { signal }).then((b) => b.items || []);
+  const searchTimeout = source === 'qq' ? 22000 : 12000;
+  return call('search', { q: query, source, via, offset, limit }, { signal, tries: 1, timeout: searchTimeout }).then((b) => b.items || []);
 }
 
 export function song(id, level, signal, resolver, rotate, meta) {
