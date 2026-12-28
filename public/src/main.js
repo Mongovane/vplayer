@@ -488,8 +488,30 @@ function computeInkGlyphBox() {
   const safeRight = panelRect && panelRect.width > 120 && panelRect.left > 240
     ? panelRect.left - 18
     : vw * 0.56;
+  const stageEl =
+    (mainStageMode === 'lanyard' && el.stageLanyard?.getBoundingClientRect?.().width > 80
+      ? el.stageLanyard
+      : $('dialWrapBox')?.getBoundingClientRect?.().width > 80
+        ? $('dialWrapBox')
+        : $('stageBox')) || el.deck;
+  const sr = stageEl?.getBoundingClientRect?.();
+  if (sr && sr.width > 80 && sr.height > 80) {
+    const cxPx = sr.left + sr.width * 0.5;
+    const cyPx = sr.top + sr.height * 0.5;
+    // Symmetrical half-width centred squarely on the card/dial without touching the right panel.
+    const maxHalfW = Math.max(96, Math.min(cxPx - 16, safeRight - cxPx));
+    const targetHalfW = Math.min(maxHalfW, Math.max(sr.width * 0.72, 235));
+    const boxH = Math.min(vh * 0.62, Math.max(sr.height * 1.12, 340));
+    const topPx = Math.max(24, Math.min(vh - boxH - 24, cyPx - boxH * 0.46));
+    return {
+      left: Math.max(0, (cxPx - targetHalfW) / vw),
+      top: Math.max(0, topPx / vh),
+      width: Math.min(1, (targetHalfW * 2) / vw),
+      height: Math.min(1, boxH / vh),
+    };
+  }
   const widthFrac = Math.max(0.28, Math.min(0.62, safeRight / vw));
-  return { left: 0.02, top: 0.08, width: widthFrac - 0.02, height: 0.78 };
+  return { left: 0.02, top: 0.08, width: widthFrac - 0.02, height: 0.68 };
 }
 
 let cursorAuraReady = false;
@@ -512,7 +534,6 @@ function syncInkFluid() {
       glyphBox: computeInkGlyphBox,
       // Mobile fallback centre
       glyphCx: () => 0.5,
-      getAudio: () => (window.innerWidth > 900 ? engine.audioEnergy?.() : null),
       shouldPause: () =>
         el.lyricOverlay.classList.contains('is-open') ||
         el.settingsScrim.classList.contains('is-open') ||
@@ -520,7 +541,6 @@ function syncInkFluid() {
         (isNarrow() && el.panel.classList.contains('is-up')),
     });
     if (inkFluid && location.search.includes('inkdebug')) window.__inkFluid = inkFluid;
-    if (inkFluid && store.get().playing && window.innerWidth > 900) inkFluid.wakeForAudio?.();
     // No fluid (old GPU / reduced motion): fall back to the cursor aura.
     if (!inkFluid) initCursorAura();
   };
@@ -9085,11 +9105,6 @@ async function boot() {
   // draws the real active track + cover rather than "Nothing on the air".
   setMainStageMode(mainStageMode);
 
-  store.on(['playing'], () => {
-    if (store.get().playing && window.innerWidth > 900) {
-      inkFluid?.wakeForAudio?.();
-    }
-  });
   let lastInkDesktop = window.innerWidth > 900;
   window.addEventListener('resize', () => {
     const isDesk = window.innerWidth > 900;
@@ -9098,7 +9113,7 @@ async function boot() {
       inkFluid?.setGlyphLines?.(isDesk ? ['VA', 'NE'] : null);
     }
   }, { passive: true });
-  const APP_BUILD_VER = 'V190';
+  const APP_BUILD_VER = 'V191';
   const verBadgeEarly = document.querySelector('#settingsScrim .vr');
   if (verBadgeEarly) {
     verBadgeEarly.textContent = `VANE · ${APP_BUILD_VER}`;
@@ -9326,7 +9341,7 @@ async function boot() {
       if (ctrlUrl.includes(`v=${APP_BUILD_VER.toLowerCase()}`)) return;
       markUpdateReady();
     });
-    navigator.serviceWorker.register('/sw.js?v=v190', { updateViaCache: 'none' }).then((reg) => {
+    navigator.serviceWorker.register('/sw.js?v=v191', { updateViaCache: 'none' }).then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
   }
