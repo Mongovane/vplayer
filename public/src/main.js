@@ -202,6 +202,7 @@ const el = {
   memberList: $('memberList'),
   memberCount: $('memberCount'),
   batchImportBtn: $('batchImportBtn'),
+  batchClearBtn: $('batchClearBtn'),
   batchInput: $('batchInput'),
   batchFileInput: $('batchFileInput'),
   batchStatus: $('batchStatus'),
@@ -460,11 +461,13 @@ function currentBrandHex() {
   return v || '#b9343c';
 }
 
+let cursorAuraReady = false;
 function syncInkFluid() {
   inkFluidWanted = store.get().inkFluid !== false;
   if (!inkFluidWanted) {
     inkFluid?.destroy();
     inkFluid = null;
+    initCursorAura();
     return;
   }
   if (inkFluid) return;
@@ -472,34 +475,14 @@ function syncInkFluid() {
     if (!inkFluidWanted || inkFluid) return;
     inkFluid = initInkFluid($('inkFluid'), {
       brand: currentBrandHex(),
+      dark: document.documentElement.dataset.passSkin !== 'true',
       glyphText: 'VANE',
-      // Desktop: same font size as v196, centred on the stage column
-      // (shell max 1240px, stage centre ~23.5% of shell) and condensed
-      // horizontally to fit it, so the side panel never covers the word.
-      // Mobile/PWA unchanged.
-      glyphStyle: () => (window.innerWidth > 900 ? 'face' : 'block'),
-      glyphCx: () => {
-        if (window.innerWidth <= 900) return 0.5;
-        const shellW = Math.min(window.innerWidth, 1240);
-        return ((window.innerWidth - shellW) / 2 + shellW * 0.235) / window.innerWidth;
-      },
-      // Measured in-browser: stage column is a fixed ~534px while the
-      // glyph font grows with viewport height, so no fixed ratio fits
-      // every desktop (fit is 0.74 @1280w, 0.66 @1440w, 0.55 @1920w).
-      // Compute the ratio that fills the stage column (+32px bleed into
-      // the side margins) at the current viewport instead.
-      glyphXScale: () => {
-        if (window.innerWidth <= 900) return 1;
-        const shellW = Math.min(window.innerWidth, 1240);
-        const stageW = (shellW - 48) * 0.46;
-        const fontPx = Math.min(window.innerWidth * 0.68 / 3.12, window.innerHeight * 0.34);
-        const wordW = fontPx * 2.8;
-        return Math.min(0.85, Math.max(0.4, (stageW + 64) / wordW));
-      },
+      // Desktop stage sits left of the panel; centre the word on the stage.
+      glyphCx: () => (window.innerWidth > 900 ? 0.31 : 0.5),
       shouldPause: () =>
         el.lyricOverlay.classList.contains('is-open') ||
         el.settingsScrim.classList.contains('is-open') ||
-        el.panel.classList.contains('is-up'),
+        (isNarrow() && el.panel.classList.contains('is-up')),
     });
     if (inkFluid && location.search.includes('inkdebug')) window.__inkFluid = inkFluid;
     // No fluid (old GPU / reduced motion): fall back to the cursor aura.
@@ -538,8 +521,10 @@ function bindInkFluidPick() {
  * what makes it read as a trailing light rather than a second cursor.
  */
 function initCursorAura() {
+  if (cursorAuraReady) return;
   const aura = $('cursorAura');
   if (!aura || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  cursorAuraReady = true;
 
   let tx = 0;
   let ty = 0;
@@ -800,6 +785,7 @@ function friendlyQualityBadge(t, s, level) {
 function friendlyPlaybackError(raw) {
   const msg = String(raw || '').trim();
   if (!msg) return '';
+  if (/MUSIC_API_KEY|apikey|上游拒绝/i.test(msg)) return '当前线路繁忙，请稍后重试或切换音源';
   if (/401|失效|登录/.test(msg)) return '通行凭证已过期，请重新进入';
   if (/后台切歌/.test(msg)) return '手机锁屏暂停了切换，点播放继续';
   if (/断点|网络中断/.test(msg)) return '网络波动暂停了，点播放从断点继续';
@@ -3280,7 +3266,16 @@ function applyChartPlatformFilter(plat = 'all', { autoSelect = true } = {}) {
       const title = target.querySelector('.chartstrip__name')?.textContent || '';
       selectChart(target.dataset.chartId, title);
     }
+    if (chartPlatformFilter === 'all' && strip.scrollLeft) {
+      strip.scrollLeft = 0;
+    } else if (curSelected && typeof curSelected.scrollIntoView === 'function') {
+      curSelected.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
+    }
+  } else {
+    strip.scrollLeft = 0;
   }
+  const cs = $('chartScroller');
+  if (cs) cs.scrollTop = 0;
 }
 
 /**
@@ -3632,6 +3627,24 @@ function syncSearchMoreBar() {
   }
 }
 
+function resetSearchScroll({ settle = true } = {}) {
+  const scroller = $('searchScroller');
+  if (!scroller) return;
+  // Interrupt iOS -webkit-overflow-scrolling inertia so scrollTop = 0 sticks reliably.
+  const prevOverflow = scroller.style.overflowY;
+  scroller.style.overflowY = 'hidden';
+  scroller.scrollTop = 0;
+  void scroller.offsetHeight;
+  scroller.style.overflowY = prevOverflow;
+  scroller.scrollTop = 0;
+  if (settle && typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(() => {
+      scroller.scrollTop = 0;
+      searchList.render(true);
+    });
+  }
+}
+
 async function runSearch() {
   const query = el.searchInput.value.trim();
   if (!query) return;
@@ -3653,10 +3666,11 @@ async function runSearch() {
     searchHasMore = cached.length >= SEARCH_PAGE_SIZE;
     setSearchNote(null);
     store.set({ results: cached, searching: false });
+    resetSearchScroll({ settle: false });
     searchList.render(true);
     paintSearchTools();
     syncSearchMoreBar();
-    $('searchScroller').scrollTop = 0;
+    resetSearchScroll({ settle: true });
     return;
   }
 
@@ -3690,16 +3704,18 @@ async function runSearch() {
     searchOffset = items.length;
     searchHasMore = items.length >= SEARCH_PAGE_SIZE;
     store.set({ results: items, searching: false });
+    resetSearchScroll({ settle: false });
     searchList.render(true);
     paintSearchTools();
     syncSearchMoreBar();
-    $('searchScroller').scrollTop = 0;
+    resetSearchScroll({ settle: true });
     engine.prewarmTracks?.(items, 5);
     setSearchNote(items.length ? null : `${SOURCE_LABEL[source]}没有匹配的结果`, items.length ? '' : '换个关键词或音源试试');
   } catch (err) {
     if (err.name === 'AbortError') return;
     searchHasMore = false;
     store.set({ searching: false, results: [] });
+    resetSearchScroll({ settle: false });
     searchList.render(true);
     paintSearchTools();
     syncSearchMoreBar();
@@ -4435,12 +4451,24 @@ function ensureAmbienceGraph(mode) {
   }
 }
 
+let ambSuspendTimer = 0;
 function syncAmbienceWithPlayback(playing) {
   if (!ambCtx || !ambGain || ambMode === 'off') return;
   try {
-    if (playing && ambCtx.state === 'suspended') ambCtx.resume().catch(() => {});
-    const target = playing ? (ambMode === 'waves' ? 0.075 : ambMode === 'rain' ? 0.06 : 0.045) : 0.0001;
-    ambGain.gain.setTargetAtTime(target, ambCtx.currentTime, 0.35);
+    clearTimeout(ambSuspendTimer);
+    if (playing) {
+      if (ambCtx.state === 'suspended') ambCtx.resume().catch(() => {});
+      const target = ambMode === 'waves' ? 0.075 : ambMode === 'rain' ? 0.06 : 0.045;
+      ambGain.gain.setTargetAtTime(target, ambCtx.currentTime, 0.35);
+    } else {
+      ambGain.gain.setTargetAtTime(0.0001, ambCtx.currentTime, 0.2);
+      // Suspend Web Audio after fade-out so iOS yields headphones to WeChat voice/calls.
+      ambSuspendTimer = setTimeout(() => {
+        if (!store.get().playing && ambCtx?.state === 'running') {
+          ambCtx.suspend?.().catch(() => {});
+        }
+      }, 450);
+    }
   } catch {}
 }
 
@@ -4771,7 +4799,7 @@ function applyCrewStageTheme(meta) {
   if (mainStageMode === 'lanyard') {
     syncDocumentThemeMeta(true, paper);
   }
-  inkFluid?.setBrand(brand);
+  inkFluid?.setBrand(brand, document.documentElement.dataset.passSkin !== 'true');
 }
 
 function buildLiveStagePassMeta(themeId = activeCrewChar) {
@@ -6014,10 +6042,13 @@ function bindEvents() {
         searchOffset = 0;
         searchHasMore = false;
         store.set({ results: [] });
+        resetSearchScroll({ settle: false });
         searchList.render(true);
         paintSearchTools();
         syncSearchMoreBar();
         setSearchNote(`正在切换 ${SOURCE_LABEL[src] || src} 搜索…`, q);
+      } else {
+        resetSearchScroll({ settle: false });
       }
       runSearch();
     }
@@ -6123,8 +6154,10 @@ function bindEvents() {
   // undefined, so the owner was silently treated as an ordinary member and
   // shown their own (empty) queue instead of everyone's.
   let iAmOwner = false;
+  let authEpoch = 0;
 
-  async function paintSourceHealth() {
+  async function paintSourceHealth(expectedEpoch = authEpoch) {
+    if (expectedEpoch !== authEpoch) return;
     if (siteRequiresAuth && !api.memberToken()) {
       if (el.sourceHealthSummary) el.sourceHealthSummary.textContent = '登录后查看并自动优选全站备用节点';
       if (el.sourceHealthList) el.sourceHealthList.textContent = '';
@@ -6132,6 +6165,7 @@ function bindEvents() {
     }
     try {
       const data = await api.sourcesList();
+      if (expectedEpoch !== authEpoch || (siteRequiresAuth && !api.memberToken())) return;
       const sources = Array.isArray(data?.sources) ? data.sources : [];
       const healthyCount = sources.filter((x) => !x.disabled && x.status !== 'open').length;
       const best = sources.find((x) => x.isBest) || sources.find((x) => !x.disabled && x.status !== 'open');
@@ -6235,7 +6269,9 @@ function bindEvents() {
   }
 
   async function paintMembership() {
+    const myEpoch = authEpoch;
     const me = await api.whoAmI();
+    if (myEpoch !== authEpoch) return;
     const claimCard = $('ownerClaimFold');
     const roleBadge = $('ownerRoleBadge');
     if (!me) {
@@ -6256,7 +6292,7 @@ function bindEvents() {
       if ($('advancedSettingsFold')) $('advancedSettingsFold').hidden = siteRequiresAuth;
       if (claimCard) claimCard.hidden = false;
       if (roleBadge) roleBadge.textContent = '';
-      paintSourceHealth();
+      paintSourceHealth(myEpoch);
       syncPwaManifestLink();
       return;
     }
@@ -6280,7 +6316,7 @@ function bindEvents() {
     paintFavSyncState();
     syncPwaManifestLink();
     flushFav().catch(() => {});
-    paintSourceHealth();
+    paintSourceHealth(myEpoch);
     if (me.isOwner) {
       if (el.memberRecoveryBox) el.memberRecoveryBox.hidden = true;
       paintOwnerPanel();
@@ -6817,6 +6853,7 @@ function bindEvents() {
     el.gateStatus.textContent = '认领中…';
     try {
       const owner = await api.bootstrapOwner(secret, el.gateName.value.trim() || 'Owner');
+      siteRequiresAuth = true;
       el.gateStatus.textContent = '认领成功，正在加载乐库…';
       await completeAuthSession(owner, { isOwner: true, fromGate: true });
     } catch (err) {
@@ -6922,6 +6959,7 @@ function bindEvents() {
     el.claimStatus.textContent = '认领中…';
     try {
       const owner = await api.bootstrapOwner(secret, el.memberNameInput.value.trim() || 'Owner');
+      siteRequiresAuth = true;
       await completeAuthSession(owner, { isOwner: true, fromGate: false });
       el.claimStatus.textContent = owner.existing ? '已恢复 Owner' : '已成为 Owner';
     } catch (err) {
@@ -6962,19 +7000,21 @@ function bindEvents() {
   });
 
   el.memberLogoutBtn.addEventListener('click', () => {
+    authEpoch += 1;
     api.setMemberToken('');
     gateShownForAuth = false;
     cloudTracks = [];
     store.set({ libraryIds: new Set() });
     syncPwaManifestLink();
     setIosInstallUrlActive(false);
-    if (store.get().playing) {
-      try { engine.element()?.pause(); } catch {}
+    engine.stop?.();
+    stopRequestPoll();
+    if (el.settingsScrim?.classList.contains('is-open')) {
+      closeScrim(el.settingsScrim);
     }
     toast('已退出');
     paintMembership();
     if (siteRequiresAuth && el.loginGate) {
-      closeScrim(el.settingsScrim);
       document.documentElement.dataset.preGate = '1';
       el.loginGate.hidden = false;
       syncMainStageLanyardActivity();
@@ -7414,7 +7454,11 @@ function bindEvents() {
     }
 
     el.batchImportBtn.disabled = false;
-    el.batchImportBtn.textContent = '开始搜索并导入';
+    el.batchImportBtn.textContent = '开始导入';
+    if (el.batchClearBtn) {
+      el.batchClearBtn.disabled = false;
+      el.batchClearBtn.hidden = !el.batchInput.value && !el.batchStatus.textContent;
+    }
     batchRunning = false;
     if (batchCancel) {
       el.batchStatus.textContent = `已停止 · ${added.length} 首已加入队列${skipped ? `，跳过 ${skipped} 首重复` : ''}`;
@@ -7449,6 +7493,20 @@ function bindEvents() {
     });
   }
 
+  const syncBatchClearBtn = () => {
+    if (!el.batchClearBtn) return;
+    el.batchClearBtn.hidden = !el.batchInput.value && !el.batchStatus.textContent;
+    el.batchClearBtn.disabled = batchRunning;
+  };
+  el.batchInput.addEventListener('input', syncBatchClearBtn);
+  el.batchClearBtn?.addEventListener('click', () => {
+    if (batchRunning) return;
+    el.batchInput.value = '';
+    if (el.batchStatus) el.batchStatus.textContent = '';
+    syncBatchClearBtn();
+    toast('已清空粘贴内容');
+  });
+
   el.batchImportBtn.addEventListener('click', () => {
     if (batchRunning) {
       batchImport([]);
@@ -7456,6 +7514,7 @@ function bindEvents() {
     }
     const text = el.batchInput.value;
     if (!text.trim()) { toast('请先粘贴歌单'); return; }
+    syncBatchClearBtn();
     batchImport(text.split('\n'));
   });
 
@@ -7464,6 +7523,7 @@ function bindEvents() {
     if (!file) return;
     const text = await file.text();
     el.batchInput.value = text;
+    syncBatchClearBtn();
     batchImport(text.split('\n'));
     e.target.value = '';
   });
@@ -8210,7 +8270,12 @@ function bindEvents() {
     let baseVpOffset = 0;
     let lastIsLandscape = null;
     const isTextInput = (node) =>
-      Boolean(node && node.tagName === 'INPUT' && node.type !== 'file' && node.type !== 'checkbox' && node.type !== 'radio');
+      Boolean(
+        node &&
+          (node.tagName === 'TEXTAREA' ||
+            node.isContentEditable ||
+            (node.tagName === 'INPUT' && node.type !== 'file' && node.type !== 'checkbox' && node.type !== 'radio'))
+      );
 
     const lockScrollOrigin = () => {
       if ((window.scrollY || 0) !== 0 || (window.scrollX || 0) !== 0) {
@@ -8306,6 +8371,14 @@ function bindEvents() {
         syncViewport();
         setTimeout(syncViewport, 50);
         setTimeout(syncViewport, 250);
+        const target = e.target;
+        if (target.closest?.('#settingsScrim')) {
+          setTimeout(() => {
+            if (document.activeElement === target) {
+              target.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+            }
+          }, 300);
+        }
       }
     });
     document.addEventListener('focusout', () => {
@@ -8615,7 +8688,7 @@ async function boot() {
   // draws the real active track + cover rather than "Nothing on the air".
   setMainStageMode(mainStageMode);
 
-  const APP_BUILD_VER = 'V196';
+  const APP_BUILD_VER = 'V187';
   const verBadgeEarly = document.querySelector('#settingsScrim .vr');
   if (verBadgeEarly) {
     verBadgeEarly.textContent = `VANE · ${APP_BUILD_VER}`;
@@ -8843,7 +8916,7 @@ async function boot() {
       if (ctrlUrl.includes(`v=${APP_BUILD_VER.toLowerCase()}`)) return;
       markUpdateReady();
     });
-    navigator.serviceWorker.register('/sw.js?v=v196', { updateViaCache: 'none' }).then((reg) => {
+    navigator.serviceWorker.register('/sw.js?v=v187', { updateViaCache: 'none' }).then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
   }

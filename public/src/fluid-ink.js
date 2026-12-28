@@ -74,9 +74,19 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
  * are clamped into the band that reads as ink on the light paper wash —
  * too pale and the trail vanishes, too dark and it looks like dirt.
  */
-export function deriveInkPalette(brandHex) {
+export function deriveInkPalette(brandHex, { dark = false } = {}) {
   const rgb = hexToRgb(brandHex) || [0.57, 0.38, 0.78];
   const [h, s, l] = rgbToHsl(rgb);
+  if (dark) {
+    const sat = clamp(s, 0.48, 0.76);
+    const light = clamp(l, 0.54, 0.68);
+    return [
+      hslToRgb([h, sat, light]),
+      hslToRgb([h + 0.045, sat, clamp(light + 0.05, 0.56, 0.74)]),
+      hslToRgb([h - 0.045, clamp(sat + 0.05, 0.52, 0.82), clamp(light - 0.04, 0.5, 0.68)]),
+      hslToRgb([h + 0.09, clamp(sat - 0.06, 0.42, 0.72), clamp(light + 0.07, 0.58, 0.76)]),
+    ];
+  }
   const sat = clamp(s, 0.38, 0.62);
   const light = clamp(l, 0.38, 0.52);
   return [
@@ -315,7 +325,9 @@ export function initInkFluid(canvas, opts = {}) {
     dprCap: coarse ? 1.25 : 1.5,
   };
 
-  let palette = deriveInkPalette(opts.brand || '#9161c6');
+  let lastGlyphCxFrac = null;
+  let darkMode = Boolean(opts.dark);
+  let palette = deriveInkPalette(opts.brand || '#9161c6', { dark: darkMode });
   let palettePos = 0; // cycles slowly with distance travelled
 
   // --- GL plumbing -------------------------------------------------------
@@ -331,10 +343,12 @@ export function initInkFluid(canvas, opts = {}) {
   };
   const vert = compile(gl.VERTEX_SHADER, VERT);
   if (!vert) return null;
+  const shaders = [vert];
   const programs = {};
   for (const [name, src] of Object.entries(FRAG)) {
     const frag = compile(gl.FRAGMENT_SHADER, src);
     if (!frag) return null;
+    shaders.push(frag);
     const prog = gl.createProgram();
     gl.attachShader(prog, vert);
     gl.attachShader(prog, frag);
@@ -388,50 +402,6 @@ export function initInkFluid(canvas, opts = {}) {
   let glyphText = opts.glyphText === null ? '' : String(opts.glyphText || 'VANE');
   let glyphStrength = 0; // 0..1, ramps in while active, out when idle
 
-  // Face glyph (desktop): exact SVG paths from chao571/owq src/face.jsx
-  // (viewBox 168x72, stroke 8 round caps, blush stroke 4), four looks
-  // cycled by clicking empty background. MIT-licensed upstream.
-  const FACE_LOOKS = ['smile', 'frame', 'curious', 'wink'];
-  let faceLook = (() => {
-    try {
-      const saved = localStorage.getItem('vplayer:faceLook');
-      return FACE_LOOKS.includes(saved) ? saved : 'smile';
-    } catch { return 'smile'; }
-  })();
-  function drawFaceGlyph(ctx, cx, cy, fontPx) {
-    const scale = (fontPx * 2.5) / 168;
-    ctx.save();
-    ctx.translate(cx - 84 * scale, cy + 36 * scale);
-    ctx.scale(scale, -scale);
-    ctx.strokeStyle = '#fff';
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.lineWidth = faceLook === 'curious' ? 7 : 8;
-    if (faceLook === 'smile') {
-      ctx.stroke(new Path2D('M8 40Q28-2 48 40M120 40Q140-2 160 40'));
-    } else {
-      if (faceLook === 'wink') ctx.stroke(new Path2D('m14 17 32 16-32 12'));
-      else if (faceLook === 'curious') { ctx.beginPath(); ctx.arc(33, 35, 16, 0, 6.29); ctx.stroke(); }
-      else { ctx.beginPath(); ctx.arc(29, 30, 22.5, 0, 6.29); ctx.stroke(); }
-      ctx.stroke(new Path2D('m154 47 9 11'));
-      ctx.beginPath();
-      if (faceLook === 'curious') ctx.arc(137, 29, 24, 0, 6.29);
-      else ctx.arc(139, 30, 22.5, 0, 6.29);
-      ctx.stroke();
-    }
-    ctx.lineWidth = 8;
-    ctx.stroke(new Path2D('M63 34c-1 21 21 21 21 4 0 17 22 17 21-4'));
-    ctx.lineWidth = 4;
-    ctx.stroke(new Path2D('M19 60l-2 5m10-4-2 5m111-6-2 5m10-4-2 5'));
-    ctx.restore();
-  }
-  function cycleFaceLook() {
-    faceLook = FACE_LOOKS[(FACE_LOOKS.indexOf(faceLook) + 1) % FACE_LOOKS.length];
-    try { localStorage.setItem('vplayer:faceLook', faceLook); } catch { /* private mode */ }
-    if (dye) buildGlyphMask(dye.read.w, dye.read.h);
-    return faceLook;
-  }
-
   function buildGlyphMask(w, h) {
     if (glyphMask) { gl.deleteTexture(glyphMask.tex); glyphMask = null; }
     if (!glyphText) return;
@@ -442,6 +412,7 @@ export function initInkFluid(canvas, opts = {}) {
     const layout = glyphLayout(w, h, glyphText);
     const { word, fontPx, cy, letterSpacingPx } = layout;
     const cxFrac = typeof opts.glyphCx === 'function' ? opts.glyphCx() : (opts.glyphCx ?? 0.5);
+    lastGlyphCxFrac = cxFrac;
     const cx = w * Math.min(0.85, Math.max(0.15, cxFrac));
     ctx.fillStyle = '#fff';
     // Soft mask edge: letters should read as condensed ink, not a sticker.
@@ -455,19 +426,7 @@ export function initInkFluid(canvas, opts = {}) {
     ctx.save();
     ctx.translate(0, h);
     ctx.scale(1, -1);
-    // Desktop only: same font height as v186, condensed horizontally so
-    // the word fits the stage column instead of sliding under the panel.
-    const xScale = typeof opts.glyphXScale === 'function'
-      ? opts.glyphXScale() : (opts.glyphXScale ?? 1);
-    if (xScale !== 1) {
-      ctx.translate(cx, 0);
-      ctx.scale(Math.min(1, Math.max(0.3, xScale)), 1);
-      ctx.translate(-cx, 0);
-    }
-    const style = typeof opts.glyphStyle === 'function'
-      ? opts.glyphStyle() : (opts.glyphStyle || 'block');
-    if (style === 'face') drawFaceGlyph(ctx, cx, h - cy, fontPx);
-    else ctx.fillText(word, cx, h - cy);
+    ctx.fillText(word, cx, h - cy);
     ctx.restore();
     const tex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, tex);
@@ -670,7 +629,17 @@ export function initInkFluid(canvas, opts = {}) {
 
   function wake() {
     if (destroyed || running) return;
+    if (document.hidden || opts.shouldPause?.()) {
+      setState('paused');
+      return;
+    }
     if (!sized) resize();
+    else if (dye && typeof opts.glyphCx === 'function') {
+      const nextCx = opts.glyphCx();
+      if (lastGlyphCxFrac !== null && Math.abs(nextCx - lastGlyphCxFrac) > 0.02) {
+        buildGlyphMask(dye.read.w, dye.read.h);
+      }
+    }
     running = true;
     lastFrame = performance.now();
     setState('live');
@@ -693,13 +662,16 @@ export function initInkFluid(canvas, opts = {}) {
 
   function loop(now) {
     if (!running || destroyed) return;
-    raf = requestAnimationFrame(loop);
-    const frameMs = now - lastFrame;
-    lastFrame = now;
     if (document.hidden || opts.shouldPause?.()) {
+      running = false;
+      cancelAnimationFrame(raf);
+      raf = 0;
       setState('paused');
       return;
     }
+    raf = requestAnimationFrame(loop);
+    const frameMs = now - lastFrame;
+    lastFrame = now;
     if (canvas.dataset.inkState === 'paused') setState('live');
     frameEma = frameEma * 0.92 + Math.min(frameMs, 100) * 0.08;
     if (frameEma > 22 && tier < 2) {
@@ -769,7 +741,7 @@ export function initInkFluid(canvas, opts = {}) {
   const blocked = (event) => Boolean(event.target?.closest?.(BLOCKED)) || Boolean(opts.isBlockedTarget?.(event));
 
   function onMove(event) {
-    if (destroyed || event.isPrimary === false) return;
+    if (destroyed || event.isPrimary === false || document.hidden || opts.shouldPause?.()) { prevPoint = null; return; }
     const isTouch = event.pointerType === 'touch' || event.pointerType === 'pen';
     if (isTouch) {
       // Touch only inks while dragging on the stage (the card gesture);
@@ -796,7 +768,7 @@ export function initInkFluid(canvas, opts = {}) {
   }
 
   function onDown(event) {
-    if (destroyed || event.isPrimary === false || event.button !== 0) return;
+    if (destroyed || event.isPrimary === false || event.button !== 0 || document.hidden || opts.shouldPause?.()) return;
     if (event.pointerType === 'touch') return; // tap on card = flip; never burst
     if (blocked(event)) return;
     const p = pointFromEvent(event);
@@ -820,36 +792,47 @@ export function initInkFluid(canvas, opts = {}) {
       });
     }
     palettePos += 0.7;
-    const styleNow = typeof opts.glyphStyle === 'function'
-      ? opts.glyphStyle() : (opts.glyphStyle || 'block');
-    if (styleNow === 'face') cycleFaceLook();
     lastInput = performance.now();
     wake();
   }
 
   const resetPointer = () => { prevPoint = null; };
+  const onUp = (e) => { if (e.pointerType !== 'mouse') resetPointer(); };
+  const onVisibility = () => {
+    if (document.hidden && running) {
+      running = false;
+      cancelAnimationFrame(raf);
+      raf = 0;
+      setState('paused');
+    } else if (!document.hidden && !running && canvas.dataset.inkState === 'paused' && !opts.shouldPause?.()) {
+      lastInput = performance.now();
+      wake();
+    }
+  };
+  const onContextLost = (e) => {
+    e.preventDefault();
+    sleep(false);
+    canvas.style.display = 'none';
+    setState('unavailable');
+  };
   window.addEventListener('pointermove', onMove, { passive: true });
   window.addEventListener('pointerdown', onDown, { passive: true });
-  window.addEventListener('pointerup', (e) => { if (e.pointerType !== 'mouse') resetPointer(); }, { passive: true });
+  window.addEventListener('pointerup', onUp, { passive: true });
   window.addEventListener('pointercancel', resetPointer, { passive: true });
   window.addEventListener('blur', resetPointer);
   document.addEventListener('pointerleave', resetPointer);
+  document.addEventListener('visibilitychange', onVisibility);
 
   let resizeTimer = 0;
   const ro = typeof ResizeObserver !== 'undefined'
     ? new ResizeObserver(() => {
       clearTimeout(resizeTimer);
-      resizeTimer = setTimeout(() => { if (resize() && running) lastInput = performance.now(); }, 120);
+      resizeTimer = setTimeout(() => { if (!destroyed && resize() && running) lastInput = performance.now(); }, 120);
     })
     : null;
   ro?.observe(canvas);
 
-  canvas.addEventListener('webglcontextlost', (e) => {
-    e.preventDefault();
-    sleep(false);
-    canvas.style.display = 'none';
-    setState('unavailable');
-  });
+  canvas.addEventListener('webglcontextlost', onContextLost);
 
   setState('idle');
   resize();
@@ -859,31 +842,64 @@ export function initInkFluid(canvas, opts = {}) {
       glyphText = text === null ? '' : String(text || 'VANE');
       if (dye) buildGlyphMask(dye.read.w, dye.read.h);
     },
-    setBrand(hex) {
+    setBrand(hex, nextDark) {
+      if (typeof nextDark === 'boolean') darkMode = nextDark;
       // Existing ink keeps its colour and fades on the idle timeline;
       // only new splats take the new theme. No hard clear on theme switch.
-      palette = deriveInkPalette(hex);
+      palette = deriveInkPalette(hex, { dark: darkMode });
+    },
+    pause() {
+      if (destroyed) return;
+      if (running) {
+        running = false;
+        cancelAnimationFrame(raf);
+        raf = 0;
+        setState('paused');
+      }
     },
     stats() {
       return {
         running, tier, frames,
+        dark: darkMode,
         frameEmaMs: Math.round(frameEma * 10) / 10,
         idleMs: lastInput ? Math.round(performance.now() - lastInput) : null,
         state: canvas.dataset.inkState || 'idle',
         glyph: glyphText || null,
         glyphStrength: Math.round(glyphStrength * 100) / 100,
-        faceLook,
         dye: dye ? [dye.read.w, dye.read.h] : null,
         sim: velocity ? [velocity.read.w, velocity.read.h] : null,
       };
     },
     destroy() {
+      if (destroyed) return;
       destroyed = true;
-      sleep(true);
+      sleep(false);
+      clearTimeout(resizeTimer);
+      resizeTimer = 0;
       ro?.disconnect();
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerdown', onDown);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', resetPointer);
       window.removeEventListener('blur', resetPointer);
+      document.removeEventListener('pointerleave', resetPointer);
+      document.removeEventListener('visibilitychange', onVisibility);
+      canvas.removeEventListener('webglcontextlost', onContextLost);
+      try {
+        for (const t of [dye, velocity, pressure]) { if (t) { dropFbo(t.read); dropFbo(t.write); } }
+        for (const t of [divergence, curlFbo, bloomA, bloomB]) dropFbo(t);
+        if (glyphMask) { gl.deleteTexture(glyphMask.tex); glyphMask = null; }
+        for (const p of Object.values(programs)) { if (p?.prog) gl.deleteProgram(p.prog); }
+        for (const sh of shaders) { if (sh) gl.deleteShader(sh); }
+        if (vbo) gl.deleteBuffer(vbo);
+        if (vao) gl.deleteVertexArray(vao);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.clearColor(0, 0, 0, 0);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.getExtension('WEBGL_lose_context')?.loseContext();
+      } catch { /* context already lost */ }
+      canvas.width = 0;
+      canvas.height = 0;
     },
   };
 }

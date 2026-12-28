@@ -521,9 +521,30 @@ function keepAliveBlockedBy() {
 
 let keepAliveFromOsAt = 0;
 
+function setAudioSessionType(type) {
+  if (!('audioSession' in navigator)) return;
+  try {
+    if (navigator.audioSession.type !== type) navigator.audioSession.type = type;
+  } catch { /* unsupported */ }
+}
+
+function claimAudioSession() {
+  setAudioSessionType('playback');
+}
+
+function releaseAudioSession() {
+  setAudioSessionType('auto');
+}
+
 /** Returns true if the pause was held instead of performed. */
 function enterKeepAlive({ fromOsPause = false } = {}) {
   if (keepAlive) return true;
+  if (fromOsPause) {
+    // An OS-initiated background pause (WeChat voice, phone call, Siri, AirPods removal)
+    // must yield the headphone AVAudioSession instead of looping silent WAV over it.
+    releaseAudioSession();
+    return false;
+  }
   if (keepAliveBlockedBy()) return false;
 
   const s = store.get();
@@ -832,6 +853,8 @@ export async function playIndex(index, { autoplay = true, fromSkip = false, from
   controller = new AbortController();
   const mine = ++token;
   const current = () => mine === token;
+  trackStartedAt = Date.now();
+  if (autoplay) claimAudioSession();
 
   wantPlay = Boolean(autoplay);
   autoSkipAllowed = Boolean(autoplay && (fromSkip || fromAutoAdvance));
@@ -1184,16 +1207,23 @@ const inflightPrewarm = new Map();
  * Pre-resolve a single track (e.g. on pointerdown in Search or Charts) so that
  * by the time click -> playIndex runs, warmGet(track.id) hits synchronously.
  */
-export function prewarmTrack(track) {
-  if (!track?.id) return null;
+let prewarmEpoch = 0;
+let prewarmController = null;
+
+export function prewarmTrack(track, expectedEpoch = prewarmEpoch) {
+  if (!track?.id || expectedEpoch !== prewarmEpoch) return null;
   const key = String(track.id);
   const hit = warmGet(key);
   if (hit) return Promise.resolve(hit);
   if (inflightPrewarm.has(key)) return inflightPrewarm.get(key);
   if (track.cover) preloadCover(api.coverUrl(track.cover, 512));
   const s = store.get();
-  const p = resolveTrack(track, s, undefined, { touch: false })
+  if (!prewarmController || prewarmController.signal.aborted) {
+    prewarmController = new AbortController();
+  }
+  const p = resolveTrack(track, s, prewarmController.signal, { touch: false })
     .then((res) => {
+      if (expectedEpoch !== prewarmEpoch) return null;
       if (res?.url) {
         if (res.cover) preloadCover(api.coverUrl(res.cover, 512));
         const entry = { ...res, id: track.id, url: api.withToken(res.url) };
@@ -1216,9 +1246,11 @@ export function prewarmTrack(track) {
  */
 export async function prewarmTracks(tracks, count = 4) {
   if (!Array.isArray(tracks) || !tracks.length) return;
+  const myEpoch = prewarmEpoch;
   for (const item of tracks.slice(0, count)) {
+    if (myEpoch !== prewarmEpoch) return;
     if (!item?.id || warmGet(item.id)) continue;
-    await prewarmTrack(item);
+    await prewarmTrack(item, myEpoch);
   }
 }
 
@@ -1459,8 +1491,36 @@ export async function toggle() {
     clearStartWatchdog();
     wantPlay = false;
     audio.pause();
+    releaseAudioSession();
     if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
   }
+}
+
+/** Fully stop playback, abort in-flight loads, and release the OS audio session (e.g. on logout). */
+export function stop() {
+  prewarmEpoch += 1;
+  prewarmController?.abort();
+  prewarmController = null;
+  controller?.abort();
+  controller = null;
+  token += 1;
+  wantPlay = false;
+  autoSkipAllowed = false;
+  errorHandling = false;
+  advancing = false;
+  clearStall();
+  clearStartWatchdog();
+  cancelWarm();
+  if (keepAlive) {
+    keepAlive = false;
+    keepAliveSongUrl = '';
+  }
+  audio.loop = false;
+  try { audio.pause(); } catch {}
+  releaseAudioSession();
+  store.set({ playing: false, loading: false, playbackError: '' });
+  holdScreen(false);
+  if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
 }
 
 const warm = new Map(); // id -> { url, level, levelLabel, at, ... }
@@ -1997,6 +2057,8 @@ let stallTimer = 0;
 let lastProgressAt = 0;
 let advancing = false;
 let lastAutoAdvanceAt = 0;
+let autoAdvancedForToken = -1;
+let trackStartedAt = 0;
 let peakDuration = 0;
 let stallRecoveries = 0;
 
@@ -2095,10 +2157,8 @@ export function init() {
     }
   });
 
-  if ('audioSession' in navigator) {
-    try { navigator.audioSession.type = 'playback'; } catch { /* unsupported */ }
-  }
-
+  // Claim playback session lazily when audio actually starts; release on pause/OS interrupt
+  // so WeChat voice messages & calls on iOS headphones are never muted by the PWA.
   audio.volume = store.get().volume;
   bindSession();
 
@@ -2149,6 +2209,7 @@ export function init() {
     restorePlayControls();
     store.set({ playbackError: '' });
     store.set({ playing: true });
+    claimAudioSession();
     holdScreen(true);
     if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing';
   });
@@ -2172,24 +2233,32 @@ export function init() {
     if (store.get().loading && wantPlay) {
       return;
     }
-    // When AirPods (ear detection or Bluetooth AVRCP) pauses <audio> directly
-    // at the OS level without invoking navigator.mediaSession handlers.pause()
-    // first, wantPlay is still true. Engage keepAlive here so AirPods pause
-    // immediately stops the song while keeping the Lock Screen session alive ("不会变成未在播放").
+    // When the OS (WeChat voice, phone call, Siri, or AirPods removal) pauses <audio>
+    // directly while hidden, immediately yield the audio route and preserve pausedAt
+    // instead of hijacking AVAudioSession with a looping silent WAV.
     if (IS_REAL_AUDIO && !keepAlive && wantPlay && document.visibilityState === 'hidden' && !store.get().loading) {
-      if (enterKeepAlive({ fromOsPause: true })) return;
+      wantPlay = false;
+      if (audio.currentTime > 1) {
+        pausedAt = audio.currentTime;
+        store.set({ elapsed: pausedAt });
+      }
+      pausedWhileHidden = true;
+      store.set({ playing: false });
+      holdScreen(false);
+      releaseAudioSession();
+      if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
+      scheduleWarm(200, { bytes: true });
+      return;
     }
-    // Never call audio.play() on the song or tear down keepAlive inside the delayed DOM
-    // pause listener. If a 2nd AirPod removal pauses silentBlobUrl while already in
-    // keepAlive, restart silentBlobUrl so the Lock Screen widget never disappears.
+    // If a 2nd OS pause arrives while already holding silentBlobUrl (e.g. user clicked
+    // a WeChat voice message on headphones), immediately exit keepAlive and yield the
+    // audio session — never fight the OS by calling audio.play() on silentBlobUrl.
     if (keepAlive) {
       pausedWhileHidden = document.visibilityState === 'hidden';
       if (IS_REAL_AUDIO && Date.now() - keepAliveSince > 180) {
-        keepAliveFromOsAt = Date.now();
-        if (audio.paused && silentBlobUrl && audio.src === silentBlobUrl) {
-          const p = audio.play();
-          if (p) p.catch(() => {});
-        }
+        exitKeepAlive({ resume: false, why: 'os-interrupt' });
+        releaseAudioSession();
+        return;
       }
       store.set({ playing: false });
       holdScreen(false);
@@ -2208,6 +2277,7 @@ export function init() {
     if (IS_IOS && pausedWhileHidden && !keepAlive && !store.get().loading) retirePlayControls();
     store.set({ playing: false });
     holdScreen(false);
+    releaseAudioSession();
     if ('mediaSession' in navigator) {
       navigator.mediaSession.playbackState = 'paused';
     }
@@ -2368,16 +2438,19 @@ export function init() {
       left < 0.35 &&
       !audio.paused &&
       sCur.mode !== 'single' &&
+      autoAdvancedForToken !== token &&
       !advancing
     ) {
       advancing = true;
+      autoAdvancedForToken = token;
       lastAutoAdvanceAt = Date.now();
       next({ fromAutoAdvance: true });
-      setTimeout(() => { advancing = false; }, 3000);
+      const postToken = token;
+      setTimeout(() => { if (token === postToken || Date.now() - lastAutoAdvanceAt >= 3800) advancing = false; }, 4000);
     }
     if (audio.currentTime > 0.5) {
       brokenRun = 0;
-      if (audio.currentTime < 4 && left > 5 && Date.now() - lastAutoAdvanceAt > 800) {
+      if (audio.currentTime >= 1.2 && left > 5 && Date.now() - lastAutoAdvanceAt > 3500) {
         advancing = false;
       }
     }
@@ -2420,7 +2493,17 @@ export function init() {
       return;
     }
     if (Date.now() - keepAliveExitedAt < 1500) return;
-    if (advancing || Date.now() - lastAutoAdvanceAt < 1800) return;
+    if (autoAdvancedForToken === token) return;
+    if (advancing || Date.now() - lastAutoAdvanceAt < 3500) return;
+    if (
+      trackStartedAt > 0 &&
+      Date.now() - trackStartedAt < 2500 &&
+      audio.currentTime < 3 &&
+      Number.isFinite(audio.duration) &&
+      audio.duration > 10
+    ) {
+      return;
+    }
 
     // If an HTTP/R2 stream hit premature EOF well before the song's real duration
     // (e.g. stopped at 1:20 = 80s or 3:15 = 195s when the song is 3:55 = 235s),
@@ -2545,11 +2628,13 @@ export function init() {
     if (s.mode === 'single') {
       audio.currentTime = 0;
       audio.play().catch(() => {});
-    } else if (!advancing) {
+    } else if (!advancing && autoAdvancedForToken !== token) {
       advancing = true;
+      autoAdvancedForToken = token;
       lastAutoAdvanceAt = Date.now();
       next({ fromAutoAdvance: true });
-      setTimeout(() => { advancing = false; }, 1800);
+      const postToken = token;
+      setTimeout(() => { if (token === postToken || Date.now() - lastAutoAdvanceAt >= 3800) advancing = false; }, 4000);
     }
   });
 

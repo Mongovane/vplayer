@@ -1169,7 +1169,7 @@ function stripTitleQualifiers(raw) {
 }
 
 const INSTRUMENTAL_META_RE =
-  /伴奏|纯音乐|纯钢琴|钢琴版|钢琴曲|吉他版|指弹|弦乐版|交响版|史[诗詩]版|古筝|笛子|小提琴|萨克斯|八音盒|口琴|二胡|唢呐|琵琶|消音|卡拉ok|karaoke|instrumental|\binst\.?\b|accompaniment|off[\s_-]*vocal|minus[\s_-]*one|\bbgm\b|music\s*box|piano\s*(?:ver|version|cover)?|guitar\s*(?:ver|version|cover)?/i;
+  /伴奏|纯音乐|纯钢琴|钢琴版|钢琴曲|吉他版|指弹|弦乐版|交响版|史[诗詩]版|古筝|笛子|小提琴|萨克斯|八音盒|口琴|二胡|唢呐|琵琶|小夜曲|serenade|消音|卡拉ok|karaoke|instrumental|\binst\.?\b|accompaniment|off[\s_-]*vocal|minus[\s_-]*one|\bbgm\b|music\s*box|piano\s*(?:ver|version|cover)?|guitar\s*(?:ver|version|cover)?/i;
 const INSTRUMENTAL_ALBUM_RE =
   /纯音乐|轻音乐|钢琴曲|伴奏|background music|sleep music/i;
 const COVER_EXPLICIT_RE =
@@ -1177,9 +1177,9 @@ const COVER_EXPLICIT_RE =
 const EXTRACT_ORIG_ARTIST_RE =
   /[(（\[【]\s*原唱\s*[:：\s]*([^）)\]】]+)[）)\]】]/i;
 const NON_ORIGINAL_EDITION_RE =
-  /翻唱|\bcover\b|原唱|吉他弹唱|弹唱|钢琴弹唱|翻自|女生版|女声版|男生版|男声版|童声|戏腔|\bdj\b|dj版|remix|加速版?|降速版?|变速|0\.8x|0\.9x|1\.1x|1\.2x|nightcore|slowed|reverb|live|现场|演唱会|demo|小样|片段|试听|铃声|高潮版|电音版|烟嗓|说唱版|方言版|正式版|电台版|(?:3d)?环绕版?|无损版|(?:治愈|温柔|伤感|高?燃|回忆|深情|沧桑|氛围|爵士|古风|民谣|电子|合唱|摇滚|轻快|甜妹|少年|幼师|抖音|快手|网红|纯享|睡前|深夜)版|气泡音(?:版)?/i;
+  /翻唱|\bcover\b|原唱|吉他弹唱|弹唱|钢琴弹唱|翻自|(?:温柔|深情|治愈|伤感|沧桑|磁性|甜美|清爽|烟嗓|慵懒|气泡|电音)?(?:女生|女声|男生|男声)(?:版)?|童声|戏腔|混搭(?:版)?|青春合作版|合作版|慢速版?|粤语版?|\bdj\b|dj版|remix|加速版?|降速版?|变速|0\.8x|0\.9x|1\.1x|1\.2x|nightcore|slowed|reverb|live|现场|演唱会|demo|小样|片段|试听|铃声|高潮版|电音版|烟嗓|说唱版|方言版|正式版|电台版|(?:3d)?环绕版?|无损版|(?:治愈|温柔|伤感|高?燃|回忆|深情|沧桑|氛围|爵士|古风|民谣|电子|合唱|摇滚|轻快|甜妹|少年|幼师|抖音|快手|网红|纯享|睡前|深夜)版|气泡音(?:版)?/i;
 const SUSPECT_COVER_ARTIST_RE =
-  /^\s*dj\b|^dj[\u4e00-\u9fff]|[\u4e00-\u9fff]\.\s*(?:[,\/，、]|$)/i;
+  /^\s*dj\b|^dj[\u4e00-\u9fff]|[\u4e00-\u9fff]\s*fm\b|[\u4e00-\u9fff]\.\s*(?:[,\/，、]|$)/i;
 const NESTED_BRACKET_RE = /[（(][^）)]*[（(]/;
 
 function splitArtistTokens(raw = '') {
@@ -3364,8 +3364,9 @@ async function supplementOriginalSearch(source, keyword, items, limit, offset, s
     return true;
   };
 
+  const isQqMirroredList = source === 'qq' && list.length > 0 && list.some((it) => String(it?.id || '').startsWith('qq:wy_'));
   const isNeteaseSingleTitleUnverified =
-    source === '163' &&
+    (source === '163' || isQqMirroredList) &&
     qTerms.length === 1 &&
     !origHint &&
     !list.some((it) => artistsOverlap(q, it?.artist || '')) &&
@@ -3377,7 +3378,7 @@ async function supplementOriginalSearch(source, keyword, items, limit, offset, s
   }
 
   const crossQ = qTerms.length < 2 && origHint ? `${q} ${origHint}` : q;
-  const sub = withBackendTimeout(signal, 1800);
+  const sub = withBackendTimeout(signal, 3800);
   const tasks = [];
   if (source !== 'qq') tasks.push(fetchQqSearchDirect(crossQ, 12, 0, sub.signal).catch(() => null));
   if (source !== 'kg') tasks.push(fetchKgSearchDirect(crossQ, 12, 0, sub.signal).catch(() => null));
@@ -3398,8 +3399,21 @@ async function supplementOriginalSearch(source, keyword, items, limit, offset, s
   if (!extras.length) {
     return prioritizeOriginalSearchItems(list, q, origHint).slice(0, limit);
   }
-  const seen = new Set(list.map((it) => String(it?.id || '')));
-  const merged = [...extras.filter((it) => !seen.has(String(it?.id || ''))), ...list];
+  const seen = new Set(list.map((it) => bare(it?.id || '')).filter(Boolean));
+  const seenKeys = new Set(
+    list.map((it) => `${normalizeMatchTitle(it?.name || '')}::${splitArtistTokens(it?.artist || '')[0] || ''}`)
+  );
+  const merged = [
+    ...extras.filter((it) => {
+      const bid = bare(it?.id || '');
+      const k = `${normalizeMatchTitle(it?.name || '')}::${splitArtistTokens(it?.artist || '')[0] || ''}`;
+      if ((bid && seen.has(bid)) || seenKeys.has(k)) return false;
+      if (bid) seen.add(bid);
+      seenKeys.add(k);
+      return true;
+    }),
+    ...list,
+  ];
   return prioritizeOriginalSearchItems(merged, q, origHint).slice(0, limit);
 }
 
@@ -5540,7 +5554,10 @@ export async function onRequest(context) {
           const fallbackPayload = { ...viaLx, primaryError: primaryErr.message };
           saveHotSongCache(fallbackPayload);
           return json({ ok: true, song: fallbackPayload });
-        } catch {
+        } catch (lxErr) {
+          if (!env?.MUSIC_API_KEY || authFail) {
+            throw new Error(lxErr?.message || '当前备用线路繁忙，请稍后重试或切换音源');
+          }
           throw primaryErr;
         }
       }

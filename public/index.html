@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN" data-pass-skin="true" data-stage-mode="lanyard" data-app-version="v196">
+<html lang="zh-CN" data-pass-skin="true" data-stage-mode="lanyard" data-app-version="v187">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
@@ -18,8 +18,8 @@
 <link rel="icon" href="/img/vane.svg" type="image/svg+xml">
 <link rel="icon" href="/img/vane-192.png" sizes="192x192" type="image/png">
 <link rel="apple-touch-icon" href="/img/vane-180.png">
-<script src="/src/boot-ios.js?v=v196"></script>
-<link rel="stylesheet" href="/styles/vane.css?v=v196">
+<script src="/src/boot-ios.js?v=v187"></script>
+<link rel="stylesheet" href="/styles/vane.css?v=v187">
 <link rel="preconnect" href="https://p1.music.126.net" crossorigin>
 </head>
 <body>
@@ -144,15 +144,15 @@
     </svg>
   </div>
   <div class="oh lyric-overlay__head">
+    <button class="ib lyric-overlay__close" id="lyricClose" aria-label="关闭歌词">
+      <svg viewBox="0 0 24 24"><use href="#i-close"/></svg>
+    </button>
     <div class="lyric-overlay__tt">
       <b class="lyric-overlay__info" id="lyricInfo"></b>
       <span class="lyric-overlay__brg num" id="lyricBearing">0:00</span>
     </div>
     <button type="button" class="ib lyric-overlay__card" id="lyricCardBtn" aria-label="生成分享歌票" title="生成分享歌票">
-      <svg viewBox="0 0 24 24"><use href="#i-copy"/></svg>
-    </button>
-    <button class="ib lyric-overlay__close" id="lyricClose" aria-label="关闭歌词">
-      <svg viewBox="0 0 24 24"><use href="#i-close"/></svg>
+      <svg viewBox="0 0 24 24"><use href="#i-ticket"/></svg>
     </button>
   </div>
   <div class="lyric-seekbar" id="lyricSeekBar" hidden>
@@ -312,10 +312,10 @@
             </div>
           </div>
           <div class="stage-lanyard__host" id="stageLanyardHost"></div>
-          <div class="stage-lanyard__tip" id="lanyardGestureTip" hidden>
-            <span>轻点铭牌看歌词 · 左右甩切歌 · 下拉出歌票</span>
-            <button type="button" class="stage-lanyard__tip-close" id="lanyardGestureTipClose" aria-label="知道了">知道了</button>
-          </div>
+        </div>
+        <div class="stage-lanyard__tip" id="lanyardGestureTip" hidden>
+          <span>轻点铭牌看歌词 · 左右甩切歌 · 下拉出歌票</span>
+          <button type="button" class="stage-lanyard__tip-close" id="lanyardGestureTipClose" aria-label="知道了">知道了</button>
         </div>
         <div class="dialwrap" id="dialWrapBox">
           <button type="button" class="stage-mode-pill stage-mode-pill--dial" id="dialToPassBtn" title="切换回 3D 挂绳铭牌">3D 铭牌</button>
@@ -704,7 +704,7 @@
   <div class="sheet sheet--fullscreen">
     <div class="sheet__head oh">
       <h2 id="settingsTitle">设置</h2>
-      <span class="gauge vr" style="margin-left:auto">VANE · V196</span>
+      <span class="gauge vr" style="margin-left:auto">VANE · V187</span>
       <button class="iconbtn ib" id="settingsClose" aria-label="Close settings">
         <svg viewBox="0 0 24 24"><use href="#i-close"/></svg>
       </button>
@@ -946,7 +946,7 @@
               <div class="si si--sub si--inline" id="keepAliveOpt">
                 <div class="si__meta">
                   <span class="si__title">暂停时保持会话</span>
-                  <span class="si__sub">5 分钟静音驻留以保持锁屏按键可用</span>
+                  <span class="si__sub">5 分钟轻保活；微信语音/来电打断时自动让出耳机</span>
                 </div>
                 <div class="srcpick sg sg--compact" id="keepAlivePick" role="group" aria-label="锁屏保持会话">
                   <button data-keepalive="1" aria-pressed="true">保持</button>
@@ -969,23 +969,30 @@
         </div>
       </div>
 
-      <div class="set-group" id="inkFluidGroup">
-        <div class="grp">
-          <div class="si si--inline">
-            <div class="si__meta">
-              <span class="si__title">背景流墨</span>
-              <span class="si__sub">移动时起墨 · 静止后散尽回到格子背景</span>
-            </div>
-            <div class="srcpick sg sg--compact" id="inkFluidPick" role="group" aria-label="背景流墨">
-              <button type="button" data-ink="1" aria-pressed="true">开</button>
-              <button type="button" data-ink="0" aria-pressed="false">关</button>
-            </div>
-          </div>
-        </div>
-      </div>
-
       <div class="set-group" id="advancedGroup">
         <div class="grp">
+          <details class="fold fold-row" id="inkFluidGroup">
+            <summary class="si fold-row__sum">
+              <div class="si__meta">
+                <span class="si__title">外观与背景流墨</span>
+                <span class="si__sub">移动时起墨 · 静止后散尽回到格子背景</span>
+              </div>
+              <svg class="fold__mark" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><use href="#i-chevron"/></svg>
+            </summary>
+            <div class="fold-row__body">
+              <div class="si si--sub si--inline">
+                <div class="si__meta">
+                  <span class="si__title">背景流墨</span>
+                  <span class="si__sub">关闭后自动切换回轻量光标柔光</span>
+                </div>
+                <div class="srcpick sg sg--compact" id="inkFluidPick" role="group" aria-label="背景流墨">
+                  <button type="button" data-ink="1" aria-pressed="true">开</button>
+                  <button type="button" data-ink="0" aria-pressed="false">关</button>
+                </div>
+              </div>
+            </div>
+          </details>
+
           <details class="fold fold-row" id="ambienceFold">
             <summary class="si fold-row__sum">
               <div class="si__meta">
@@ -1031,6 +1038,7 @@
                 <textarea class="set-textarea" id="batchInput" rows="3" placeholder="消愁 - 毛不易&#10;富士山下 - 陈奕迅&#10;Waiting For Love - Avicii"></textarea>
                 <div class="set-batch-bar">
                   <button class="cp go" id="batchImportBtn">开始导入</button>
+                  <button type="button" class="cp" id="batchClearBtn" hidden>清空</button>
                   <label class="cp" for="batchFileInput">上传 txt</label>
                   <input type="file" id="batchFileInput" accept=".txt,.csv,.text" hidden>
                   <label class="cp" for="fileInput">导入 .json</label>
@@ -1293,6 +1301,6 @@
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="hint" id="iosInstallHint"><span id="iosInstallHintText">点底部「分享」→「添加到主屏幕」，仅限本人设备免重登。</span><button type="button" id="iosInstallHintClose">知道了</button></div>
 
-<script type="module" src="/src/main.js?v=v196"></script>
+<script type="module" src="/src/main.js?v=v187"></script>
 </body>
 </html>
