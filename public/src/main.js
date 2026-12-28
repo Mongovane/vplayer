@@ -201,6 +201,19 @@ const el = {
   inviteCount: $('inviteCount'),
   memberList: $('memberList'),
   memberCount: $('memberCount'),
+  openBatchImportBtn: $('openBatchImportBtn'),
+  batchImportScrim: $('batchImportScrim'),
+  batchImportClose: $('batchImportClose'),
+  batchModePick: $('batchModePick'),
+  batchPastePane: $('batchPastePane'),
+  batchSinglePane: $('batchSinglePane'),
+  batchPasteBtn: $('batchPasteBtn'),
+  batchSingleInput: $('batchSingleInput'),
+  batchSingleAddBtn: $('batchSingleAddBtn'),
+  batchPreview: $('batchPreview'),
+  batchPreviewCount: $('batchPreviewCount'),
+  batchPreviewList: $('batchPreviewList'),
+  batchCountLabel: $('batchCountLabel'),
   batchImportBtn: $('batchImportBtn'),
   batchClearBtn: $('batchClearBtn'),
   batchInput: $('batchInput'),
@@ -482,6 +495,7 @@ function syncInkFluid() {
       shouldPause: () =>
         el.lyricOverlay.classList.contains('is-open') ||
         el.settingsScrim.classList.contains('is-open') ||
+        Boolean(el.batchImportScrim?.classList.contains('is-open')) ||
         (isNarrow() && el.panel.classList.contains('is-up')),
     });
     if (inkFluid && location.search.includes('inkdebug')) window.__inkFluid = inkFluid;
@@ -3547,12 +3561,38 @@ function readSearchHistory() {
   }
 }
 
+function cleanSearchPaste(raw) {
+  let text = String(raw || '').trim();
+  if (!text) return '';
+  if (/^(\d{5,}|qq:.+|kg:.+)$/.test(text)) return text;
+  // Strip common music-app share wrappers like "分享周杰伦的单曲《晴天》https://..."
+  const quoted = text.match(/分享\s*([^的\n《》]{1,24})\s*的单曲\s*[《「“]([^》」”]+)[》」”]/);
+  if (quoted) return `${quoted[2].trim()} ${quoted[1].trim()}`;
+  const songOnly = text.match(/[《「]([^》」]+)[》」]/);
+  if (songOnly && /https?:\/\//i.test(text)) return songOnly[1].trim();
+  text = text.replace(/https?:\/\/\S+/gi, ' ');
+  text = text.replace(/^\s*(?:\d{1,3}[.、)\]]\s*|[•·*]\s+)/, '');
+  text = text.replace(/\s+/g, ' ').trim();
+  return text;
+}
+
 function recordSearchHistory(query) {
   const q = String(query || '').trim();
   if (!q || /^(\d{5,}|qq:.+|kg:.+)$/.test(q)) return;
-  const next = [q, ...readSearchHistory().filter((x) => x !== q)].slice(0, SEARCH_HISTORY_LIMIT);
+  const qLow = q.toLowerCase();
+  const next = [q, ...readSearchHistory().filter((x) => x.toLowerCase() !== qLow)].slice(0, SEARCH_HISTORY_LIMIT);
   try {
     localStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(next));
+  } catch {}
+  paintSearchHistory();
+}
+
+function removeSearchHistoryItem(term) {
+  const low = String(term || '').toLowerCase();
+  const next = readSearchHistory().filter((x) => x.toLowerCase() !== low);
+  try {
+    if (next.length) localStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(next));
+    else localStorage.removeItem(SEARCH_HISTORY_KEY);
   } catch {}
   paintSearchHistory();
 }
@@ -3575,6 +3615,8 @@ function paintSearchHistory() {
   el.searchHistory.hidden = false;
   el.searchHistory.textContent = '';
   for (const term of items) {
+    const wrap = document.createElement('span');
+    wrap.className = 'search-history__chip-wrap';
     const chip = document.createElement('button');
     chip.type = 'button';
     chip.className = 'search-history__chip';
@@ -3584,7 +3626,17 @@ function paintSearchHistory() {
       el.searchClearBtn.hidden = false;
       runSearch();
     });
-    el.searchHistory.append(chip);
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'search-history__del';
+    del.setAttribute('aria-label', `删除历史 ${term}`);
+    del.textContent = '×';
+    del.addEventListener('click', (e) => {
+      e.stopPropagation();
+      removeSearchHistoryItem(term);
+    });
+    wrap.append(chip, del);
+    el.searchHistory.append(wrap);
   }
   const clearBtn = document.createElement('button');
   clearBtn.type = 'button';
@@ -3646,8 +3698,12 @@ function resetSearchScroll({ settle = true } = {}) {
 }
 
 async function runSearch() {
-  const query = el.searchInput.value.trim();
+  const query = cleanSearchPaste(el.searchInput.value);
   if (!query) return;
+  if (query !== el.searchInput.value.trim()) {
+    el.searchInput.value = query;
+    el.searchClearBtn.hidden = false;
+  }
   el.searchInput.blur?.();
 
   lastQuery = query;
@@ -4737,7 +4793,7 @@ function isMainStageObscured() {
   if (el.lyricOverlay?.classList.contains('is-open')) return true;
   if (el.panel?.classList.contains('is-up') && isNarrow()) return true;
   if (el.loginGate && !el.loginGate.hidden) return true;
-  return [el.settingsScrim, el.postcardScrim, $('ingestScrim'), $('verScrim')].some((x) =>
+  return [el.settingsScrim, el.batchImportScrim, el.postcardScrim, $('ingestScrim'), $('verScrim')].some((x) =>
     x?.classList?.contains('is-open')
   );
 }
@@ -5983,8 +6039,36 @@ function bindEvents() {
       runSearch();
     }
   });
+  el.searchInput.addEventListener('paste', (e) => {
+    const raw = e.clipboardData?.getData('text/plain');
+    if (!raw) return;
+    const cleaned = cleanSearchPaste(raw);
+    if (cleaned && cleaned !== raw.trim()) {
+      e.preventDefault();
+      el.searchInput.value = cleaned;
+      el.searchClearBtn.hidden = false;
+      toast('已自动清理分享文案');
+    }
+  });
+  el.searchInput.addEventListener('focus', () => {
+    if (!el.searchInput.value.trim()) paintSearchHistory();
+  });
   el.searchInput.addEventListener('input', () => {
-    el.searchClearBtn.hidden = !el.searchInput.value;
+    const hasVal = Boolean(el.searchInput.value);
+    el.searchClearBtn.hidden = !hasVal;
+    if (!hasVal) {
+      searchOffset = 0;
+      searchHasMore = false;
+      if (store.get().results.length) {
+        store.set({ results: [] });
+        resetSearchScroll({ settle: false });
+        searchList.render(true);
+      }
+      paintSearchTools();
+      syncSearchMoreBar();
+      setSearchNote('搜点什么', '歌名、歌手，或者直接粘一个歌曲 ID');
+      paintSearchHistory();
+    }
   });
   el.searchClearBtn.addEventListener('click', () => {
     el.searchInput.value = '';
@@ -7347,7 +7431,9 @@ function bindEvents() {
       } catch { /* not valid JSON, fall through */ }
     }
 
-    const lines = raw.map(l => l.trim()).filter(l => l && !l.startsWith('#'));
+    const lines = raw
+      .map((l) => l.trim().replace(/^\s*(?:\d{1,3}[.、)\]]\s*|[•·*]\s+)/, '').trim())
+      .filter((l) => l && !l.startsWith('#'));
 
     // ---- Format 2: "歌名 - 歌手" lines ----
     if (lines.filter(l => /\s*[-–—]\s/.test(l)).length > lines.length * 0.3) {
@@ -7467,7 +7553,8 @@ function bindEvents() {
       el.batchStatus.textContent = `完成 · ${added.length} 首已加入队列${skipped ? `，跳过 ${skipped} 首重复` : ''}${failed ? `，${failed} 首未找到` : ''}`;
       if (added.length) {
         toast(`${added.length} 首已入队列，可试听后收藏`);
-        // Close settings and show the queue
+        // Close import sheet & settings, then show the queue
+        if (el.batchImportScrim?.classList.contains('is-open')) closeScrim(el.batchImportScrim);
         closeScrim(el.settingsScrim);
         showView('queue');
         raisePanel(true);
@@ -7489,22 +7576,154 @@ function bindEvents() {
         document.execCommand('copy');
       }
       copyScriptBtn.textContent = '已复制';
-      setTimeout(() => { copyScriptBtn.textContent = '复制'; }, 1500);
+      setTimeout(() => { copyScriptBtn.textContent = '酷狗脚本'; }, 1500);
     });
   }
 
-  const syncBatchClearBtn = () => {
-    if (!el.batchClearBtn) return;
-    el.batchClearBtn.hidden = !el.batchInput.value && !el.batchStatus.textContent;
-    el.batchClearBtn.disabled = batchRunning;
+  let batchMode = 'paste';
+  const setBatchMode = (mode) => {
+    batchMode = mode === 'single' ? 'single' : 'paste';
+    el.batchModePick?.querySelectorAll('button[data-batch-mode]').forEach((b) => {
+      const on = b.dataset.batchMode === batchMode;
+      b.setAttribute('aria-pressed', String(on));
+      b.setAttribute('aria-selected', String(on));
+    });
+    if (el.batchPastePane) el.batchPastePane.hidden = batchMode !== 'paste';
+    if (el.batchSinglePane) el.batchSinglePane.hidden = batchMode !== 'single';
   };
+
+  const renderBatchPreview = () => {
+    const rawText = el.batchInput?.value || '';
+    const parsed = rawText.trim() ? parseLines(rawText.split('\n')) : [];
+    if (el.batchClearBtn) {
+      el.batchClearBtn.hidden = !rawText && !el.batchStatus?.textContent;
+      el.batchClearBtn.disabled = batchRunning;
+    }
+    if (el.batchCountLabel) {
+      el.batchCountLabel.textContent = parsed.length ? `已识别 ${parsed.length} 首` : '尚未填入歌曲';
+    }
+    if (el.batchPreviewCount) {
+      el.batchPreviewCount.textContent = `已识别 ${parsed.length} 首`;
+    }
+    if (!el.batchPreview || !el.batchPreviewList) return;
+    if (!parsed.length) {
+      el.batchPreview.hidden = true;
+      el.batchPreviewList.textContent = '';
+      return;
+    }
+    el.batchPreview.hidden = false;
+    el.batchPreviewList.textContent = '';
+    const maxPreview = 40;
+    parsed.slice(0, maxPreview).forEach((item, idx) => {
+      const row = document.createElement('div');
+      row.className = 'batch-preview__item';
+      const meta = document.createElement('span');
+      meta.className = 'batch-preview__meta';
+      const title = document.createElement('b');
+      title.textContent = item.name;
+      meta.append(title);
+      if (item.artist) {
+        const artist = document.createElement('em');
+        artist.textContent = item.artist;
+        meta.append(artist);
+      }
+      const rm = document.createElement('button');
+      rm.type = 'button';
+      rm.className = 'batch-preview__rm';
+      rm.setAttribute('aria-label', `剔除 ${item.name}`);
+      rm.textContent = '×';
+      rm.addEventListener('click', () => {
+        if (batchRunning) return;
+        const nextList = parsed.filter((_, j) => j !== idx);
+        el.batchInput.value = nextList
+          .map((x) => (x.artist ? `${x.name} - ${x.artist}` : x.name))
+          .join('\n');
+        renderBatchPreview();
+      });
+      row.append(meta, rm);
+      el.batchPreviewList.append(row);
+    });
+    if (parsed.length > maxPreview) {
+      const more = document.createElement('p');
+      more.className = 'opt__note num';
+      more.textContent = `其余 ${parsed.length - maxPreview} 首已就绪，点「开始导入」一并处理`;
+      el.batchPreviewList.append(more);
+    }
+  };
+
+  const syncBatchClearBtn = () => {
+    renderBatchPreview();
+  };
+
+  el.openBatchImportBtn?.addEventListener('click', () => {
+    if (el.batchImportScrim) {
+      renderBatchPreview();
+      openScrim(el.batchImportScrim);
+    }
+  });
+  el.batchImportClose?.addEventListener('click', () => {
+    if (el.batchImportScrim) closeScrim(el.batchImportScrim);
+  });
+  el.batchImportScrim?.addEventListener('click', (e) => {
+    if (e.target === el.batchImportScrim) closeScrim(el.batchImportScrim);
+  });
+  el.batchModePick?.addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-batch-mode]');
+    if (!btn) return;
+    setBatchMode(btn.dataset.batchMode);
+    if (btn.dataset.batchMode === 'single') {
+      el.batchSingleInput?.focus?.({ preventScroll: true });
+    }
+  });
+
+  const appendSingleBatchSong = () => {
+    const raw = cleanSearchPaste(el.batchSingleInput?.value || '');
+    if (!raw) return;
+    const prev = el.batchInput.value.trim();
+    el.batchInput.value = prev ? `${prev}\n${raw}` : raw;
+    el.batchSingleInput.value = '';
+    renderBatchPreview();
+    toast(`已加入待导列表：${raw}`);
+  };
+  el.batchSingleAddBtn?.addEventListener('click', appendSingleBatchSong);
+  el.batchSingleInput?.addEventListener('keydown', (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      appendSingleBatchSong();
+    }
+  });
+
+  el.batchPasteBtn?.addEventListener('click', async () => {
+    if (batchRunning) return;
+    try {
+      if (!navigator.clipboard?.readText) throw new Error('clipboard unsupported');
+      const clip = await navigator.clipboard.readText();
+      const text = String(clip || '').trim();
+      if (!text) {
+        toast('剪贴板是空的，先去复制歌单吧');
+        return;
+      }
+      el.batchInput.value = text;
+      setBatchMode('paste');
+      renderBatchPreview();
+      const n = parseLines(text.split('\n')).length;
+      toast(n ? `已从剪贴板识别 ${n} 首歌曲` : '已填入剪贴板内容');
+    } catch {
+      setBatchMode('paste');
+      el.batchInput?.focus?.({ preventScroll: true });
+      toast('浏览器未允许读取剪贴板，请长按输入框点「粘贴」');
+    }
+  });
+
   el.batchInput.addEventListener('input', syncBatchClearBtn);
   el.batchClearBtn?.addEventListener('click', () => {
     if (batchRunning) return;
     el.batchInput.value = '';
+    if (el.batchSingleInput) el.batchSingleInput.value = '';
     if (el.batchStatus) el.batchStatus.textContent = '';
     syncBatchClearBtn();
-    toast('已清空粘贴内容');
+    toast('已清空待导歌单');
   });
 
   el.batchImportBtn.addEventListener('click', () => {
@@ -7513,7 +7732,7 @@ function bindEvents() {
       return;
     }
     const text = el.batchInput.value;
-    if (!text.trim()) { toast('请先粘贴歌单'); return; }
+    if (!text.trim()) { toast('请先粘贴剪贴板或添加歌曲'); return; }
     syncBatchClearBtn();
     batchImport(text.split('\n'));
   });
@@ -7523,6 +7742,7 @@ function bindEvents() {
     if (!file) return;
     const text = await file.text();
     el.batchInput.value = text;
+    setBatchMode('paste');
     syncBatchClearBtn();
     batchImport(text.split('\n'));
     e.target.value = '';
@@ -8278,11 +8498,24 @@ function bindEvents() {
       );
 
     const lockScrollOrigin = () => {
+      const ae = document.activeElement;
+      if (isTextInput(ae) && (ae.closest?.('#settingsScrim') || ae.closest?.('#batchImportScrim'))) {
+        return;
+      }
       if ((window.scrollY || 0) !== 0 || (window.scrollX || 0) !== 0) {
         window.scrollTo?.(0, 0);
       }
       if (document.documentElement.scrollTop !== 0) document.documentElement.scrollTop = 0;
       if (document.body && document.body.scrollTop !== 0) document.body.scrollTop = 0;
+    };
+
+    let vpRaf = 0;
+    const scheduleSyncViewport = () => {
+      if (vpRaf) return;
+      vpRaf = requestAnimationFrame(() => {
+        vpRaf = 0;
+        syncViewport();
+      });
     };
 
     const syncViewport = () => {
@@ -8368,16 +8601,20 @@ function bindEvents() {
     document.addEventListener('focusin', (e) => {
       if (isTextInput(e.target)) {
         document.documentElement.classList.add('kb-open');
-        syncViewport();
-        setTimeout(syncViewport, 50);
-        setTimeout(syncViewport, 250);
+        scheduleSyncViewport();
+        setTimeout(scheduleSyncViewport, 120);
+        setTimeout(scheduleSyncViewport, 280);
         const target = e.target;
-        if (target.closest?.('#settingsScrim')) {
+        if (target.closest?.('#settingsScrim') || target.closest?.('#batchImportScrim')) {
           setTimeout(() => {
-            if (document.activeElement === target) {
-              target.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+            if (document.activeElement !== target) return;
+            const vv = window.visualViewport;
+            const vvBottom = vv ? vv.offsetTop + vv.height : window.innerHeight;
+            const rect = target.getBoundingClientRect();
+            if (rect.bottom > vvBottom - 16) {
+              target.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
             }
-          }, 300);
+          }, 320);
         }
       }
     });
@@ -8386,15 +8623,15 @@ function bindEvents() {
         if (!isTextInput(document.activeElement)) {
           document.documentElement.classList.remove('kb-open');
           lockScrollOrigin();
-          syncViewport();
+          scheduleSyncViewport();
         }
       }, 60);
     });
     window.addEventListener('scroll', lockScrollOrigin, { passive: true });
-    window.addEventListener('resize', syncViewport, { passive: true });
+    window.addEventListener('resize', scheduleSyncViewport, { passive: true });
     if (window.visualViewport) {
-      window.visualViewport.addEventListener('resize', syncViewport, { passive: true });
-      window.visualViewport.addEventListener('scroll', syncViewport, { passive: true });
+      window.visualViewport.addEventListener('resize', scheduleSyncViewport, { passive: true });
+      window.visualViewport.addEventListener('scroll', scheduleSyncViewport, { passive: true });
     }
     syncViewport();
   }
@@ -8688,7 +8925,7 @@ async function boot() {
   // draws the real active track + cover rather than "Nothing on the air".
   setMainStageMode(mainStageMode);
 
-  const APP_BUILD_VER = 'V187';
+  const APP_BUILD_VER = 'V188';
   const verBadgeEarly = document.querySelector('#settingsScrim .vr');
   if (verBadgeEarly) {
     verBadgeEarly.textContent = `VANE · ${APP_BUILD_VER}`;
@@ -8916,7 +9153,7 @@ async function boot() {
       if (ctrlUrl.includes(`v=${APP_BUILD_VER.toLowerCase()}`)) return;
       markUpdateReady();
     });
-    navigator.serviceWorker.register('/sw.js?v=v187', { updateViaCache: 'none' }).then((reg) => {
+    navigator.serviceWorker.register('/sw.js?v=v188', { updateViaCache: 'none' }).then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
   }

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN" data-pass-skin="true" data-stage-mode="lanyard" data-app-version="v187">
+<html lang="zh-CN" data-pass-skin="true" data-stage-mode="lanyard" data-app-version="v188">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
@@ -18,8 +18,8 @@
 <link rel="icon" href="/img/vane.svg" type="image/svg+xml">
 <link rel="icon" href="/img/vane-192.png" sizes="192x192" type="image/png">
 <link rel="apple-touch-icon" href="/img/vane-180.png">
-<script src="/src/boot-ios.js?v=v187"></script>
-<link rel="stylesheet" href="/styles/vane.css?v=v187">
+<script src="/src/boot-ios.js?v=v188"></script>
+<link rel="stylesheet" href="/styles/vane.css?v=v188">
 <link rel="preconnect" href="https://p1.music.126.net" crossorigin>
 </head>
 <body>
@@ -704,7 +704,7 @@
   <div class="sheet sheet--fullscreen">
     <div class="sheet__head oh">
       <h2 id="settingsTitle">设置</h2>
-      <span class="gauge vr" style="margin-left:auto">VANE · V187</span>
+      <span class="gauge vr" style="margin-left:auto">VANE · V188</span>
       <button class="iconbtn ib" id="settingsClose" aria-label="Close settings">
         <svg viewBox="0 0 24 24"><use href="#i-close"/></svg>
       </button>
@@ -1017,41 +1017,13 @@
             </div>
           </details>
 
-          <details class="fold fold-row" id="batchImportFold">
-            <summary class="si fold-row__sum">
-              <div class="si__meta">
-                <span class="si__title">歌单批量导入</span>
-                <span class="si__sub">支持「歌名 - 歌手」文本、TXT、JSON 与酷狗提取脚本</span>
-              </div>
-              <svg class="fold__mark" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><use href="#i-chevron"/></svg>
-            </summary>
-            <div class="fold-row__body">
-              <div class="si si--sub">
-                <div class="sn">
-                  <div class="si__meta">
-                    <span class="si__title">粘贴或上传歌单</span>
-                    <span class="si__sub">每行一首「歌名 - 歌手」，自动去重并补齐封面</span>
-                  </div>
-                  <button type="button" class="cp" id="copyKugouScript" title="复制电脑 Chrome 控制台酷狗歌单提取脚本">复制酷狗脚本</button>
-                </div>
-                <textarea id="kugouScript" hidden readonly>(async()=>{const d=document.querySelector('iframe')?.contentDocument||document;const s=d.querySelector('[class*=container__]')||d.scrollingElement;let n=0,t=0;for(let i=0;i<200;i++){s.scrollTop=s.scrollHeight;await new Promise(r=>setTimeout(r,300));const c=d.querySelectorAll('[class*=songItem__]').length;if(c===n){t++;if(t>=8)break}else t=0;n=c}const songs=[...d.querySelectorAll('[class*=songItem__]')].map(e=>{const a=e.querySelector('[class*=songName]')?.textContent.trim()||'';const b=e.querySelector('[class*=singer]')?.textContent.trim()||'';return a+(b?' - '+b:'')}).filter(Boolean);const ta=document.createElement('textarea');ta.value=songs.join(String.fromCharCode(10));ta.style.cssText='position:fixed;top:0;left:0;width:100%;height:50%;z-index:99999;font-size:14px';document.body.append(ta);ta.select();alert(songs.length+' 首歌在文本框里，全选复制后粘贴到 VPlayer')})()</textarea>
-                <textarea class="set-textarea" id="batchInput" rows="3" placeholder="消愁 - 毛不易&#10;富士山下 - 陈奕迅&#10;Waiting For Love - Avicii"></textarea>
-                <div class="set-batch-bar">
-                  <button class="cp go" id="batchImportBtn">开始导入</button>
-                  <button type="button" class="cp" id="batchClearBtn" hidden>清空</button>
-                  <label class="cp" for="batchFileInput">上传 txt</label>
-                  <input type="file" id="batchFileInput" accept=".txt,.csv,.text" hidden>
-                  <label class="cp" for="fileInput">导入 .json</label>
-                  <input type="file" id="fileInput" accept=".json,.js" hidden>
-                  <label class="set-check-pill">
-                    <input type="checkbox" id="batchMultiSource">
-                    <span>换源补搜</span>
-                  </label>
-                </div>
-                <p class="sd opt__note num" id="batchStatus"></p>
-              </div>
+          <button type="button" class="si fold-row__sum batch-entry-btn" id="openBatchImportBtn">
+            <div class="si__meta">
+              <span class="si__title">歌单批量导入</span>
+              <span class="si__sub">独立窗口 · 一键粘贴剪贴板 / 逐首添加 / TXT / JSON</span>
             </div>
-          </details>
+            <svg class="fold__mark batch-entry-btn__mark" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><use href="#i-chevron"/></svg>
+          </button>
 
           <details class="fold fold-row" id="advancedSettingsFold">
             <summary class="si fold-row__sum">
@@ -1298,9 +1270,66 @@
   </div>
 </div>
 
+<div class="scrim batch-scrim" id="batchImportScrim" role="dialog" aria-modal="true" aria-labelledby="batchImportTitle">
+  <div class="sheet sheet--batch">
+    <div class="sheet__head batch-head">
+      <h2 id="batchImportTitle">歌单批量导入</h2>
+      <button type="button" class="cp batch-head__clear" id="batchClearBtn" hidden>清空</button>
+      <button type="button" class="iconbtn" id="batchImportClose" aria-label="关闭">
+        <svg viewBox="0 0 24 24"><use href="#i-close"/></svg>
+      </button>
+    </div>
+    <div class="batch-body">
+      <div class="srcpick sg batch-mode-pick" id="batchModePick" role="tablist" aria-label="导入方式">
+        <button type="button" role="tab" data-batch-mode="paste" aria-selected="true" aria-pressed="true">批量粘贴</button>
+        <button type="button" role="tab" data-batch-mode="single" aria-selected="false" aria-pressed="false">逐首添加</button>
+      </div>
+      <div class="batch-quick-bar">
+        <button type="button" class="cp go" id="batchPasteBtn">粘贴剪贴板</button>
+        <label class="cp" for="batchFileInput">上传 txt</label>
+        <input type="file" id="batchFileInput" accept=".txt,.csv,.text" hidden>
+        <label class="cp" for="fileInput">导入 .json</label>
+        <input type="file" id="fileInput" accept=".json,.js" hidden>
+        <button type="button" class="cp" id="copyKugouScript" title="复制电脑 Chrome 控制台酷狗歌单提取脚本">酷狗脚本</button>
+      </div>
+      <textarea id="kugouScript" hidden readonly>(async()=>{const d=document.querySelector('iframe')?.contentDocument||document;const s=d.querySelector('[class*=container__]')||d.scrollingElement;let n=0,t=0;for(let i=0;i<200;i++){s.scrollTop=s.scrollHeight;await new Promise(r=>setTimeout(r,300));const c=d.querySelectorAll('[class*=songItem__]').length;if(c===n){t++;if(t>=8)break}else t=0;n=c}const songs=[...d.querySelectorAll('[class*=songItem__]')].map(e=>{const a=e.querySelector('[class*=songName]')?.textContent.trim()||'';const b=e.querySelector('[class*=singer]')?.textContent.trim()||'';return a+(b?' - '+b:'')}).filter(Boolean);const ta=document.createElement('textarea');ta.value=songs.join(String.fromCharCode(10));ta.style.cssText='position:fixed;top:0;left:0;width:100%;height:50%;z-index:99999;font-size:14px';document.body.append(ta);ta.select();alert(songs.length+' 首歌在文本框里，全选复制后粘贴到 VPlayer')})()</textarea>
+
+      <div class="batch-pane" id="batchPastePane">
+        <textarea class="set-textarea batch-textarea" id="batchInput" rows="4" placeholder="每行一首，自动识别编号和分享文案：&#10;1. 消愁 - 毛不易&#10;富士山下 - 陈奕迅&#10;Waiting For Love - Avicii"></textarea>
+      </div>
+      <div class="batch-pane" id="batchSinglePane" hidden>
+        <div class="batch-single-row">
+          <input type="text" id="batchSingleInput" class="batch-single-input" placeholder="输入歌名 或 歌名 - 歌手" autocomplete="off" enterkeyhint="done">
+          <button type="button" class="cp go" id="batchSingleAddBtn">+ 添加</button>
+        </div>
+        <p class="opt__note">回车即可连续添加，不用在多行文本里手动换行</p>
+      </div>
+
+      <div class="batch-preview" id="batchPreview" hidden>
+        <div class="batch-preview__head">
+          <span class="num" id="batchPreviewCount">已识别 0 首</span>
+          <span class="batch-preview__hint">点右侧 × 可剔除单首</span>
+        </div>
+        <div class="batch-preview__list" id="batchPreviewList"></div>
+      </div>
+    </div>
+    <div class="batch-foot">
+      <div class="batch-foot__meta">
+        <span class="num batch-foot__count" id="batchCountLabel">尚未填入歌曲</span>
+        <label class="set-check-pill">
+          <input type="checkbox" id="batchMultiSource">
+          <span>换源补搜</span>
+        </label>
+      </div>
+      <button type="button" class="btn btn--brass batch-foot__go" id="batchImportBtn">开始导入</button>
+      <p class="sd opt__note num batch-foot__status" id="batchStatus"></p>
+    </div>
+  </div>
+</div>
+
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="hint" id="iosInstallHint"><span id="iosInstallHintText">点底部「分享」→「添加到主屏幕」，仅限本人设备免重登。</span><button type="button" id="iosInstallHintClose">知道了</button></div>
 
-<script type="module" src="/src/main.js?v=v187"></script>
+<script type="module" src="/src/main.js?v=v188"></script>
 </body>
 </html>
