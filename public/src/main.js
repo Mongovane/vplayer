@@ -9113,7 +9113,7 @@ async function boot() {
       inkFluid?.setGlyphLines?.(isDesk ? ['VA', 'NE'] : null);
     }
   }, { passive: true });
-  const APP_BUILD_VER = 'V191';
+  const APP_BUILD_VER = 'V195';
   const verBadgeEarly = document.querySelector('#settingsScrim .vr');
   if (verBadgeEarly) {
     verBadgeEarly.textContent = `VANE · ${APP_BUILD_VER}`;
@@ -9341,7 +9341,7 @@ async function boot() {
       if (ctrlUrl.includes(`v=${APP_BUILD_VER.toLowerCase()}`)) return;
       markUpdateReady();
     });
-    navigator.serviceWorker.register('/sw.js?v=v191', { updateViaCache: 'none' }).then((reg) => {
+    navigator.serviceWorker.register('/sw.js?v=v195', { updateViaCache: 'none' }).then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
   }

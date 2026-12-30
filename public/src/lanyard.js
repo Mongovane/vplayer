@@ -340,6 +340,14 @@ const darkenHex = (hex, factor = 0.7) =>
     return `rgb(${Math.round(r * factor)}, ${Math.round(g * factor)}, ${Math.round(b * factor)})`;
   });
 
+const mixHex = (hexA, hexB, t = 0.5) =>
+  memoColour(`m|${hexA}|${hexB}|${t}`, () => {
+    const a = hexToRgb(hexA);
+    const b = hexToRgb(hexB);
+    const k = clamp(t, 0, 1);
+    return `rgb(${Math.round(mix(a.r, b.r, k))}, ${Math.round(mix(a.g, b.g, k))}, ${Math.round(mix(a.b, b.b, k))})`;
+  });
+
 /* ---------------------- Lightweight 3D Math Primitives -------------------- */
 
 export class Vec3 {
@@ -1558,47 +1566,65 @@ const createWovenNormalTexture = (THREE) => {
 
 const paintStrapTextureCanvas = (doc, brandColor, strapWord) => {
   const cv = doc.createElement('canvas');
-  cv.width = 128;
-  cv.height = 512;
+  cv.width = 512;
+  cv.height = 1024;
   const ctx = cv.getContext('2d');
-  const grad = ctx.createLinearGradient(0, 0, cv.width, 0);
-  grad.addColorStop(0, darkenHex(brandColor, 0.78));
-  grad.addColorStop(0.14, brandColor);
-  grad.addColorStop(0.5, brandColor);
-  grad.addColorStop(0.86, brandColor);
-  grad.addColorStop(1, darkenHex(brandColor, 0.78));
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, cv.width, cv.height);
+  const w = cv.width;
+  const h = cv.height;
 
-  // Subtle woven weft micro-stripes
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.04)';
-  for (let y = 0; y < cv.height; y += 4) {
-    ctx.fillRect(0, y, cv.width, 1.5);
+  // Soft, balanced edge shading so sides look woven without turning dark/black
+  const grad = ctx.createLinearGradient(0, 0, w, 0);
+  grad.addColorStop(0, darkenHex(brandColor, 0.90));
+  grad.addColorStop(0.10, brandColor);
+  grad.addColorStop(0.50, brandColor);
+  grad.addColorStop(0.90, brandColor);
+  grad.addColorStop(1, darkenHex(brandColor, 0.90));
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  // Fine subtle woven weft micro-stripes (high-res, zero harsh banding)
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.032)';
+  for (let y = 0; y < h; y += 8) {
+    ctx.fillRect(0, y, w, 3);
   }
 
-  // Woven edge selvedge stitching
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
-  ctx.lineWidth = 2;
-  ctx.setLineDash([7, 5]);
-  for (const sx of [10, cv.width - 10]) {
+  // Clean woven edge selvedge stitching scaled to 512px width
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.30)';
+  ctx.lineWidth = 5;
+  ctx.setLineDash([18, 12]);
+  for (const sx of [32, w - 32]) {
     ctx.beginPath();
     ctx.moveTo(sx, 0);
-    ctx.lineTo(sx, cv.height);
+    ctx.lineTo(sx, h);
     ctx.stroke();
   }
   ctx.setLineDash([]);
 
-  // Crisp vertical woven brand typography repeating top-to-bottom down the lanyard
+  // High-resolution crisp vertical woven brand typography (manual tracking for sharp spacing)
   const word = String(strapWord || 'VANE AUDIO').toUpperCase();
-  ctx.fillStyle = 'rgba(250, 252, 255, 0.92)';
-  ctx.font = '800 22px ui-monospace, SFMono-Regular, Menlo, sans-serif';
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
+  ctx.font = '800 66px -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  for (const cy of [128, 384]) {
+  const chars = Array.from(word);
+  const tracking = 5;
+  const charWidths = chars.map((ch) => ctx.measureText(ch).width);
+  const maxSpan = h * 0.44;
+  const rawSpan = charWidths.reduce((sum, cw) => sum + cw, 0) + tracking * Math.max(0, chars.length - 1);
+  const scaleX = rawSpan > maxSpan ? maxSpan / rawSpan : 1;
+
+  for (const cy of [256, 768]) {
     ctx.save();
-    ctx.translate(cv.width * 0.5, cy);
+    ctx.translate(w * 0.5, cy);
     ctx.rotate(Math.PI / 2);
-    ctx.fillText(word, 0, 0);
+    ctx.scale(scaleX, 1);
+    let cursor = -rawSpan * 0.5;
+    for (let i = 0; i < chars.length; i++) {
+      const ch = chars[i];
+      const cw = charWidths[i];
+      ctx.fillText(ch, cursor + cw * 0.5, 0);
+      cursor += cw + tracking;
+    }
     ctx.restore();
   }
   return cv;
@@ -1880,12 +1906,12 @@ export async function mountLanyard(container, initialOptions = {}) {
       const strapMat = new THREE.MeshPhysicalMaterial({
         color: 0xffffff,
         normalMap: wovenNormal,
-        normalScale: new THREE.Vector2(0.7, 0.7),
-        roughness: 0.68,
+        normalScale: new THREE.Vector2(0.26, 0.26),
+        roughness: 0.58,
         metalness: 0.02,
-        sheen: 1.0,
-        sheenRoughness: 0.42,
-        sheenColor: new THREE.Color(0x525257),
+        sheen: 0.42,
+        sheenRoughness: 0.50,
+        sheenColor: new THREE.Color(0xcab8ba),
         side: THREE.DoubleSide,
       });
 
@@ -1974,7 +2000,7 @@ export async function mountLanyard(container, initialOptions = {}) {
         strapIdx.push(a, b, c, b, d, c);
       }
       for (let i = 0; i < STRAP_ROWS; i++) {
-        const v = (1 - i / STRAP_SEGMENTS) * 2.4;
+        const v = (1 - i / STRAP_SEGMENTS) * 1.4;
         strapUv[i * 4] = 0;
         strapUv[i * 4 + 1] = v;
         strapUv[i * 4 + 2] = 1;
@@ -2398,6 +2424,7 @@ export async function mountLanyard(container, initialOptions = {}) {
     if (gl.matKey !== mKey) {
       gl.matKey = mKey;
       gl.metalMat.color.set(metalLook.color);
+      gl.strapMat.sheenColor.set(mixHex(brandColor, '#ffffff', 0.30));
 
       const sKey = `${brandColor}|${strapWord}`;
       if (gl.strapTexKey !== sKey) {
@@ -2407,7 +2434,10 @@ export async function mountLanyard(container, initialOptions = {}) {
         newStrapTex.colorSpace = THREE.SRGBColorSpace;
         newStrapTex.wrapS = THREE.ClampToEdgeWrapping;
         newStrapTex.wrapT = THREE.RepeatWrapping;
-        newStrapTex.anisotropy = gl.maxAniso;
+        newStrapTex.generateMipmaps = true;
+        newStrapTex.minFilter = THREE.LinearMipmapLinearFilter;
+        newStrapTex.magFilter = THREE.LinearFilter;
+        newStrapTex.anisotropy = Math.min(8, gl.renderer.capabilities.getMaxAnisotropy?.() || gl.maxAniso);
         gl.strapTex?.dispose();
         gl.strapTex = newStrapTex;
         gl.strapMat.map = newStrapTex;
@@ -3334,14 +3364,79 @@ export async function mountLanyard(container, initialOptions = {}) {
       : null;
   intersectionObserver?.observe(container);
 
+  let wasHidden = false;
+  let wakeTimer = 0;
+
+  const refreshViewportFlag = () => {
+    const rect = container.getBoundingClientRect?.();
+    if (rect && rect.width > 0 && rect.height > 0 && typeof window !== 'undefined') {
+      const vh = window.innerHeight || 9999;
+      const vw = window.innerWidth || 9999;
+      inViewport = rect.bottom > 0 && rect.right > 0 && rect.top < vh && rect.left < vw;
+    } else {
+      inViewport = true;
+    }
+  };
+
+  const wakeFromBackground = (giveNudge = false) => {
+    if (!alive || doc.hidden || doc.visibilityState === 'hidden') return;
+    refreshViewportFlag();
+    touch();
+    if (giveNudge && !sim.grab && !reducedMotion) {
+      sim.body.velocity.x = clamp(sim.body.velocity.x + 0.24, -4, 4);
+    }
+    if (isActive()) {
+      render();
+      start();
+    }
+    clearTimeout(wakeTimer);
+    wakeTimer = setTimeout(() => {
+      wakeTimer = 0;
+      if (!alive || doc.hidden || doc.visibilityState === 'hidden') return;
+      refreshViewportFlag();
+      touch();
+      if (isActive() && !raf) {
+        render();
+        start();
+      }
+    }, 200);
+  };
+
   const onVisibility = () => {
     if (doc.hidden || doc.visibilityState === 'hidden') {
+      wasHidden = true;
+      clearTimeout(wakeTimer);
+      wakeTimer = 0;
       stopLoop();
-    } else if (isActive()) {
+    } else {
+      const returning = wasHidden;
+      wasHidden = false;
+      wakeFromBackground(returning);
+    }
+  };
+  const onPageShow = (event) => {
+    if (wasHidden || event?.persisted) {
+      wasHidden = false;
+      wakeFromBackground(true);
+    } else {
+      wakeFromBackground(false);
+    }
+  };
+  const onWindowFocus = () => {
+    if (wasHidden) {
+      wasHidden = false;
+      wakeFromBackground(true);
+    } else if (!raf && isActive()) {
+      refreshViewportFlag();
+      touch();
       start();
     }
   };
   doc.addEventListener('visibilitychange', onVisibility);
+  if (typeof window !== 'undefined') {
+    window.addEventListener('pageshow', onPageShow);
+    window.addEventListener('focus', onWindowFocus);
+  }
 
   resize();
 
@@ -3445,6 +3540,8 @@ export async function mountLanyard(container, initialOptions = {}) {
     resume() {
       if (!alive) return;
       manuallyPaused = false;
+      refreshViewportFlag();
+      touch();
       if (isActive()) {
         render();
         start();
@@ -3455,10 +3552,16 @@ export async function mountLanyard(container, initialOptions = {}) {
       alive = false;
       clearTimeout(pendingUpdateTimer);
       clearTimeout(pendingImgTimer);
+      clearTimeout(wakeTimer);
+      wakeTimer = 0;
       stopLoop();
       resizeObserver?.disconnect();
       intersectionObserver?.disconnect();
       doc.removeEventListener('visibilitychange', onVisibility);
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('pageshow', onPageShow);
+        window.removeEventListener('focus', onWindowFocus);
+      }
       if (useWebGL) {
         stageCanvas.removeEventListener('webglcontextlost', onContextLost);
         stageCanvas.removeEventListener('webglcontextrestored', onContextRestored);
