@@ -295,9 +295,9 @@ const METALS = {
   graphite: { color: '#4d4f55', hi: '#9498a3', mid: '#565963', lo: '#222428' },
 };
 
-const SLEEVE_MARGIN = 0.066;
-const SLEEVE_THICKNESS = THICKNESS + 0.032;
-const SLEEVE_BEVEL = 0.015;
+const SLEEVE_MARGIN = 0.072;
+const SLEEVE_THICKNESS = THICKNESS + 0.044;
+const SLEEVE_BEVEL = 0.017;
 const STRAP_COLS = 5;
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
@@ -351,6 +351,14 @@ const mixHex = (hexA, hexB, t = 0.5) =>
     const b = hexToRgb(hexB);
     const k = clamp(t, 0, 1);
     return `rgb(${Math.round(mix(a.r, b.r, k))}, ${Math.round(mix(a.g, b.g, k))}, ${Math.round(mix(a.b, b.b, k))})`;
+  });
+
+const mixRgba = (hexA, hexB, t = 0.5, alpha = 1) =>
+  memoColour(`ma|${hexA}|${hexB}|${t}|${alpha}`, () => {
+    const a = hexToRgb(hexA);
+    const b = hexToRgb(hexB);
+    const k = clamp(t, 0, 1);
+    return `rgba(${Math.round(mix(a.r, b.r, k))}, ${Math.round(mix(a.g, b.g, k))}, ${Math.round(mix(a.b, b.b, k))}, ${alpha})`;
   });
 
 /* ---------------------- Lightweight 3D Math Primitives -------------------- */
@@ -1571,7 +1579,7 @@ const createWovenNormalTexture = (THREE) => {
   return tex;
 };
 
-const paintStrapTextureCanvas = (doc, brandColor) => {
+const paintStrapTextureCanvas = (doc, brandColor, metalKey = 'silver') => {
   const cv = doc.createElement('canvas');
   cv.width = 256;
   cv.height = 512;
@@ -1603,12 +1611,18 @@ const paintStrapTextureCanvas = (doc, brandColor) => {
   ctx.fillStyle = centerGrad;
   ctx.fillRect(w * 0.28, 0, w * 0.44, h);
 
-  // Ultra-subtle champagne-gold woven selvedge pinstripes echoing the gold hardware
+  // Subtle woven selvedge pinstripes echoing the active hardware finish (platinum silver / champagne gold)
+  const stripeColor =
+    metalKey === 'gold'
+      ? 'rgba(245, 212, 146, 0.72)'
+      : metalKey === 'graphite'
+        ? 'rgba(174, 180, 194, 0.56)'
+        : 'rgba(230, 236, 245, 0.72)';
   const stripePositions = [22, w - 22];
   for (const sx of stripePositions) {
     ctx.fillStyle = 'rgba(0, 0, 0, 0.20)';
     ctx.fillRect(sx - 4, 0, 8, h);
-    ctx.fillStyle = 'rgba(245, 212, 146, 0.72)';
+    ctx.fillStyle = stripeColor;
     ctx.fillRect(sx - 2, 0, 4, h);
   }
 
@@ -1707,10 +1721,10 @@ const createPlanarFaceGeometry = (THREE, shape, boxW, boxH) => {
   return geom;
 };
 
-const paintSleeveOverlayCanvas = (doc, layout) => {
+const paintSleeveOverlayCanvas = (doc, layout, brandColor = '#b9343c', darkObsidian = false) => {
   const sw = layout.width + SLEEVE_MARGIN * 2;
   const sh = layout.height + SLEEVE_MARGIN * 2;
-  const w = 608;
+  const w = 640;
   const h = Math.round((w * sh) / sw);
   const cv = doc.createElement('canvas');
   cv.width = w;
@@ -1726,59 +1740,78 @@ const paintSleeveOverlayCanvas = (doc, layout) => {
   const cardY = (h - cardH) * 0.5;
   const cardRad = layout.radius * pxPerUnit;
 
-  // Clip strictly to the outer acrylic silhouette
+  // Clip strictly to the outer acrylic brick silhouette
   ctx.save();
   roundRectPath(ctx, 1, 1, w - 2, h - 2, outerRad);
   ctx.clip();
 
-  // 1. Clear icy acrylic thickness border ring (center stays 100% transparent!)
+  // 1. Thick laser-cut crystal border ring with faint theme-tinted light-pipe hue (HoYoverse acrylic brick)
   ctx.save();
   roundRectPath(ctx, 0, 0, w, h, outerRad);
   roundRectPath(ctx, cardX - 2, cardY - 2, cardW + 4, cardH + 4, cardRad + 2);
-  ctx.fillStyle = 'rgba(245, 249, 255, 0.26)';
+  ctx.fillStyle = mixRgba('#f4f8ff', brandColor, darkObsidian ? 0.24 : 0.14, darkObsidian ? 0.30 : 0.28);
   ctx.fill('evenodd');
   ctx.restore();
 
-  // 2. Outer polished glass bevel & hairline edge separation on light grid paper
-  const rimGrad = ctx.createLinearGradient(0, 0, w, h);
-  rimGrad.addColorStop(0, 'rgba(255, 255, 255, 0.96)');
-  rimGrad.addColorStop(0.35, 'rgba(255, 255, 255, 0.58)');
-  rimGrad.addColorStop(0.68, 'rgba(195, 206, 224, 0.44)');
-  rimGrad.addColorStop(1, 'rgba(255, 255, 255, 0.86)');
-  ctx.strokeStyle = rimGrad;
-  ctx.lineWidth = Math.max(5, pxPerUnit * 0.022);
-  roundRectPath(ctx, 2.5, 2.5, w - 5, h - 5, outerRad - 2);
+  // 2. Subtle internal total-reflection band hugging the outer edge (IOR ~1.49 crystal light pipe)
+  const edgePipe = ctx.createLinearGradient(0, 0, w, h);
+  edgePipe.addColorStop(0.00, 'rgba(255, 255, 255, 0.96)');
+  edgePipe.addColorStop(0.28, mixRgba('#eef5ff', brandColor, 0.35, 0.72));
+  edgePipe.addColorStop(0.54, 'rgba(255, 255, 255, 0.88)');
+  edgePipe.addColorStop(0.78, mixRgba('#e4ecfa', brandColor, 0.38, 0.68));
+  edgePipe.addColorStop(1.00, 'rgba(255, 255, 255, 0.92)');
+  ctx.strokeStyle = edgePipe;
+  ctx.lineWidth = Math.max(6, pxPerUnit * 0.025);
+  roundRectPath(ctx, 3, 3, w - 6, h - 6, outerRad - 2.5);
   ctx.stroke();
 
-  ctx.strokeStyle = 'rgba(34, 24, 34, 0.17)';
+  // Crisp subtle iridescent inner laser-cut hairline right beside the white outer lip
+  ctx.strokeStyle = rgbaFromHex(brandColor, darkObsidian ? 0.42 : 0.28);
+  ctx.lineWidth = 2.2;
+  roundRectPath(ctx, 8.5, 8.5, w - 17, h - 17, Math.max(4, outerRad - 8));
+  ctx.stroke();
+
+  // Clean outer silhouette separation stroke on light grid paper
+  ctx.strokeStyle = 'rgba(34, 24, 34, 0.19)';
   ctx.lineWidth = 2;
   roundRectPath(ctx, 1, 1, w - 2, h - 2, outerRad - 0.5);
   ctx.stroke();
 
-  // 3. Diagonal optical glass glint ONLY along the outer acrylic frame margin
+  // 3. Diagonal optical specular bands strictly inside the transparent margin
   const glare = ctx.createLinearGradient(w * 0.02, 0, w * 0.98, h * 0.72);
   glare.addColorStop(0.00, 'rgba(255, 255, 255, 0.00)');
-  glare.addColorStop(0.18, 'rgba(255, 255, 255, 0.34)');
-  glare.addColorStop(0.32, 'rgba(255, 255, 255, 0.00)');
-  glare.addColorStop(0.54, 'rgba(255, 255, 255, 0.38)');
-  glare.addColorStop(0.64, 'rgba(255, 255, 255, 0.00)');
-  glare.addColorStop(0.88, 'rgba(238, 246, 255, 0.28)');
+  glare.addColorStop(0.18, 'rgba(255, 255, 255, 0.38)');
+  glare.addColorStop(0.28, 'rgba(255, 255, 255, 0.00)');
+  glare.addColorStop(0.53, 'rgba(255, 255, 255, 0.42)');
+  glare.addColorStop(0.62, 'rgba(255, 255, 255, 0.00)');
+  glare.addColorStop(0.86, 'rgba(238, 246, 255, 0.30)');
   glare.addColorStop(1.00, 'rgba(255, 255, 255, 0.00)');
   ctx.fillStyle = glare;
   ctx.fillRect(0, 0, w, h);
 
-  // 4. Micro-bevel recessed step right around the card edge
-  ctx.strokeStyle = 'rgba(24, 16, 24, 0.19)';
-  ctx.lineWidth = Math.max(4, pxPerUnit * 0.015);
+  // 4. Delicate micro-glitter diamond flecks trapped strictly in the acrylic margin (subtle 流麻 hint)
+  const flecks = [
+    [0.022, 0.16, 2.2], [0.978, 0.22, 2.0], [0.026, 0.44, 1.8], [0.974, 0.51, 2.4],
+    [0.024, 0.76, 2.1], [0.976, 0.80, 1.9], [0.16, 0.015, 2.0], [0.84, 0.016, 2.2],
+    [0.24, 0.985, 2.1], [0.76, 0.984, 1.8], [0.042, 0.06, 2.5], [0.958, 0.94, 2.4],
+  ];
+  for (const [fx, fy, r] of flecks) {
+    drawFourPointStar(ctx, fx * w, fy * h, r * 2.1, 'rgba(255, 255, 255, 0.92)');
+    drawFourPointStar(ctx, fx * w + 0.8, fy * h + 0.8, r * 1.4, rgbaFromHex(brandColor, 0.34));
+  }
+
+  // 5. Recessed card-sandwich step: dark contact groove + bright inner edge glow
+  ctx.strokeStyle = 'rgba(20, 14, 22, 0.22)';
+  ctx.lineWidth = Math.max(4, pxPerUnit * 0.016);
   roundRectPath(ctx, cardX - 0.5, cardY - 0.5, cardW + 1, cardH + 1, cardRad + 0.5);
   ctx.stroke();
 
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
-  ctx.lineWidth = 1.6;
-  roundRectPath(ctx, cardX - 4, cardY - 4, cardW + 8, cardH + 8, cardRad + 4);
+  ctx.strokeStyle = mixRgba('#ffffff', brandColor, 0.25, 0.92);
+  ctx.lineWidth = 1.8;
+  roundRectPath(ctx, cardX - 4.5, cardY - 4.5, cardW + 9, cardH + 9, cardRad + 4.5);
   ctx.stroke();
 
-  // 5. Cut out the ENTIRE inner card face so typography, cover, and lyrics stay 100% razor-sharp!
+  // 6. Punch out the ENTIRE inner card face so typography, cover, and lyrics stay 100% razor-sharp!
   ctx.save();
   ctx.globalCompositeOperation = 'destination-out';
   ctx.fillStyle = '#000';
@@ -1786,17 +1819,17 @@ const paintSleeveOverlayCanvas = (doc, layout) => {
   ctx.fill();
   ctx.restore();
 
-  // 6. Subtle top punch-slot acrylic refraction lip (sits outside all card text)
+  // 7. Subtle theme-tinted acrylic punch-slot refraction lip (outside all card copy)
   const slotW = layout.slot.width * pxPerUnit;
   const slotH = layout.slot.height * pxPerUnit;
   const slotX = (w - slotW) * 0.5;
   const slotY = h * 0.5 - layout.slot.y * pxPerUnit - slotH * 0.5;
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.88)';
   ctx.lineWidth = 2.6;
   roundRectPath(ctx, slotX - 2, slotY - 2, slotW + 4, slotH + 4, (slotH + 4) * 0.5);
   ctx.stroke();
-  ctx.strokeStyle = 'rgba(38, 28, 36, 0.14)';
-  ctx.lineWidth = 1.2;
+  ctx.strokeStyle = rgbaFromHex(brandColor, 0.24);
+  ctx.lineWidth = 1.3;
   roundRectPath(ctx, slotX - 4, slotY - 4, slotW + 8, slotH + 8, (slotH + 8) * 0.5);
   ctx.stroke();
 
@@ -2251,6 +2284,7 @@ export async function mountLanyard(container, initialOptions = {}) {
       let matKey = '';
       let strapTexKey = '';
       let strapTex = null;
+      let sleeveTexKey = '';
       let sleeveTex = null;
       let shadowTex = null;
 
@@ -2329,6 +2363,8 @@ export async function mountLanyard(container, initialOptions = {}) {
         set strapTexKey(v) { strapTexKey = v; },
         get strapTex() { return strapTex; },
         set strapTex(v) { strapTex = v; },
+        get sleeveTexKey() { return sleeveTexKey; },
+        set sleeveTexKey(v) { sleeveTexKey = v; },
         get sleeveTex() { return sleeveTex; },
         set sleeveTex(v) { sleeveTex = v; },
         get shadowTex() { return shadowTex; },
@@ -2641,14 +2677,6 @@ export async function mountLanyard(container, initialOptions = {}) {
       const sleeveFrontGeom = createPlanarFaceGeometry(THREE, sleeveOuterShape, sleeveW, sleeveH);
       const sleeveBackGeom = createPlanarFaceGeometry(THREE, sleeveOuterShape, sleeveW, sleeveH);
 
-      const newSleeveTex = new THREE.CanvasTexture(paintSleeveOverlayCanvas(doc, layout));
-      newSleeveTex.colorSpace = THREE.SRGBColorSpace;
-      newSleeveTex.anisotropy = gl.maxAniso;
-      gl.sleeveTex?.dispose();
-      gl.sleeveTex = newSleeveTex;
-      gl.sleeveFaceMat.map = newSleeveTex;
-      gl.sleeveFaceMat.needsUpdate = true;
-
       const newShadowTex = new THREE.CanvasTexture(paintFloatingShadowCanvas(doc, layout));
       newShadowTex.colorSpace = THREE.SRGBColorSpace;
       gl.shadowTex?.dispose();
@@ -2676,7 +2704,7 @@ export async function mountLanyard(container, initialOptions = {}) {
       gl.clampMesh.geometry = clampGeom;
 
       const faceZ = THICKNESS * 0.5 + BEVEL + 0.0008;
-      const sleeveZ = SLEEVE_THICKNESS * 0.5 + SLEEVE_BEVEL + 0.0012;
+      const sleeveZ = SLEEVE_THICKNESS * 0.5 + SLEEVE_BEVEL + 0.002;
       gl.frontMesh.position.set(0, 0, faceZ);
       gl.backMesh.position.set(0, 0, -faceZ);
       gl.backMesh.rotation.set(0, Math.PI, 0);
@@ -2685,6 +2713,7 @@ export async function mountLanyard(container, initialOptions = {}) {
       gl.sleeveBackMesh.rotation.set(0, Math.PI, 0);
       gl.ringMesh.position.set(0, layout.ringY + 0.008, 0);
       gl.clampPivot.position.set(0, layout.hangY, 0);
+      gl.sleeveTexKey = '';
     }
 
     const mKey = `${settings.finish}|${brandColor}|${strapWord}|${settings.metal}|${themePreset.paperColor || ''}`;
@@ -2693,10 +2722,10 @@ export async function mountLanyard(container, initialOptions = {}) {
       gl.metalMat.color.set(metalLook.color);
       gl.strapMat.sheenColor.set(mixHex(brandColor, '#fff4ee', 0.25));
 
-      const sKey = `${brandColor}|${strapWord}`;
+      const sKey = `${brandColor}|${strapWord}|${settings.metal}`;
       if (gl.strapTexKey !== sKey) {
         gl.strapTexKey = sKey;
-        const sCanvas = paintStrapTextureCanvas(doc, brandColor, strapWord);
+        const sCanvas = paintStrapTextureCanvas(doc, brandColor, settings.metal);
         const newStrapTex = new THREE.CanvasTexture(sCanvas);
         newStrapTex.colorSpace = THREE.SRGBColorSpace;
         newStrapTex.wrapS = THREE.ClampToEdgeWrapping;
@@ -2715,8 +2744,21 @@ export async function mountLanyard(container, initialOptions = {}) {
       gl.bodyMat.metalness = darkObsidian ? 0.14 : 0.05;
       gl.bodyMat.clearcoat = darkObsidian ? 0.75 : 0.9;
       gl.bodyMat.clearcoatRoughness = darkObsidian ? 0.18 : 0.08;
-      gl.sleeveRimMat.color.set(darkObsidian ? '#dbe4f5' : '#ffffff');
-      gl.sleeveRimMat.opacity = darkObsidian ? 0.34 : 0.44;
+      // Theme-tinted crystal acrylic side wall mimicking internal total reflection light-pipe edge
+      gl.sleeveRimMat.color.set(mixHex('#ffffff', brandColor, darkObsidian ? 0.32 : 0.24));
+      gl.sleeveRimMat.opacity = darkObsidian ? 0.40 : 0.48;
+
+      const slKey = `${layout.width}|${layout.height}|${layout.radius.toFixed(4)}|${brandColor}|${darkObsidian ? 1 : 0}`;
+      if (gl.sleeveTexKey !== slKey) {
+        gl.sleeveTexKey = slKey;
+        const newSleeveTex = new THREE.CanvasTexture(paintSleeveOverlayCanvas(doc, layout, brandColor, darkObsidian));
+        newSleeveTex.colorSpace = THREE.SRGBColorSpace;
+        newSleeveTex.anisotropy = gl.maxAniso;
+        gl.sleeveTex?.dispose();
+        gl.sleeveTex = newSleeveTex;
+        gl.sleeveFaceMat.map = newSleeveTex;
+        gl.sleeveFaceMat.needsUpdate = true;
+      }
 
       gl.foilUniforms.foilStrength.value = finishLook.foil;
       gl.foilUniforms.foilAspect.value = layout.height / layout.width;
