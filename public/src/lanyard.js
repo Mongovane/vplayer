@@ -40,7 +40,7 @@ const ITERATIONS = 2;
 const FOV = 24;
 const STRAP_WIDTH = 0.36;
 const RING_RADIUS = 0.095;
-const FACE_WIDTH = 560;
+const FACE_WIDTH = 720;
 const FLIP_SPIN = 9;
 
 /**
@@ -290,8 +290,8 @@ export const FINISHES = {
 export const FINISH_ORDER = ['glossy', 'holographic', 'metallic', 'matte'];
 
 const METALS = {
-  silver: { color: '#dfe2e8', hi: '#ffffff', mid: '#c4cad4', lo: '#5e6472' },
-  gold: { color: '#e6b85e', hi: '#fff2c6', mid: '#d8a24a', lo: '#785518' },
+  silver: { color: '#d9dce2', hi: '#ffffff', mid: '#c4cad4', lo: '#5e6472' },
+  gold: { color: '#d8a24a', hi: '#fae5a8', mid: '#d49b3b', lo: '#6e4d16' },
   graphite: { color: '#4d4f55', hi: '#9498a3', mid: '#565963', lo: '#222428' },
 };
 
@@ -1540,16 +1540,12 @@ const createWovenNormalTexture = (THREE) => {
   const size = 256;
   const data = new Uint8Array(size * size * 4);
   const heightAt = (x, y) => {
-    // Authentic herringbone jacquard chevron weave + tight warp/weft ribs
-    const u = (x / size) * 4;
-    const chevron = Math.abs((u % 2) - 1);
-    const herringbone = Math.sin(((y / size) * 20 + chevron * 0.65) * Math.PI * 2);
-    const warp = Math.sin((x / size) * Math.PI * 64) * 0.36;
-    const weft = Math.sin((y / size) * Math.PI * 64) * 0.42;
-    // Slight raised selvedge edge beads along left/right of the ribbon
+    // Clean, silky fine horizontal grosgrain ribbon micro-ribs (zero diagonal moiré)
+    const rib = Math.sin((y / size) * Math.PI * 64) * 0.45;
+    // Gentle rounded edge piping lip along left/right borders
     const edgeDist = Math.min(x, size - 1 - x) / size;
-    const bead = edgeDist < 0.08 ? Math.sin((edgeDist / 0.08) * Math.PI) * 0.55 : 0;
-    return herringbone * 0.62 + warp + weft + bead;
+    const piping = edgeDist < 0.055 ? Math.sin((edgeDist / 0.055) * Math.PI) * 0.35 : 0;
+    return rib + piping;
   };
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
@@ -1557,8 +1553,8 @@ const createWovenNormalTexture = (THREE) => {
       const hR = heightAt((x + 1) % size, y);
       const hU = heightAt(x, (y + size - 1) % size);
       const hD = heightAt(x, (y + 1) % size);
-      const dx = (hL - hR) * 0.85;
-      const dy = (hU - hD) * 0.85;
+      const dx = (hL - hR) * 0.35;
+      const dy = (hU - hD) * 0.35;
       const invLen = 1 / Math.hypot(dx, dy, 1);
       const idx = (y * size + x) * 4;
       data[idx] = Math.round((dx * invLen * 0.5 + 0.5) * 255);
@@ -1570,172 +1566,62 @@ const createWovenNormalTexture = (THREE) => {
   const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
   tex.wrapS = THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(1, 5.5);
+  tex.repeat.set(1, 5);
   tex.needsUpdate = true;
   return tex;
 };
 
-const createBrushedMetalNormalTexture = (THREE) => {
-  const size = 128;
-  const data = new Uint8Array(size * size * 4);
-  const rowBias = new Float32Array(size);
-  for (let y = 0; y < size; y++) {
-    rowBias[y] = hash2D(3.7, y * 1.13) * 0.85 + hash2D(17.3, y * 0.51) * 0.35;
-  }
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const hU = rowBias[(y + size - 1) % size] + hash2D(x * 0.08, (y + size - 1) % size) * 0.12;
-      const hD = rowBias[(y + 1) % size] + hash2D(x * 0.08, (y + 1) % size) * 0.12;
-      const hL = rowBias[y] + hash2D(((x + size - 1) % size) * 0.08, y) * 0.12;
-      const hR = rowBias[y] + hash2D(((x + 1) % size) * 0.08, y) * 0.12;
-      const dx = (hL - hR) * 0.16;
-      const dy = (hU - hD) * 0.42;
-      const invLen = 1 / Math.hypot(dx, dy, 1);
-      const idx = (y * size + x) * 4;
-      data[idx] = Math.round((dx * invLen * 0.5 + 0.5) * 255);
-      data[idx + 1] = Math.round((dy * invLen * 0.5 + 0.5) * 255);
-      data[idx + 2] = Math.round((invLen * 0.5 + 0.5) * 255);
-      data[idx + 3] = 255;
-    }
-  }
-  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(1.5, 2.0);
-  tex.needsUpdate = true;
-  return tex;
-};
-
-const paintStrapTextureCanvas = (doc, brandColor, strapWord) => {
+const paintStrapTextureCanvas = (doc, brandColor) => {
   const cv = doc.createElement('canvas');
   cv.width = 256;
-  cv.height = 1024;
+  cv.height = 512;
   const ctx = cv.getContext('2d');
   const w = cv.width;
   const h = cv.height;
 
-  // Rounded plush ribbon cross-section shading
+  // Plush smooth cylindrical satin-grosgrain gradient across ribbon width
   const grad = ctx.createLinearGradient(0, 0, w, 0);
-  grad.addColorStop(0, darkenHex(brandColor, 0.58));
-  grad.addColorStop(0.06, darkenHex(brandColor, 0.80));
+  grad.addColorStop(0.00, darkenHex(brandColor, 0.54));
+  grad.addColorStop(0.05, darkenHex(brandColor, 0.78));
   grad.addColorStop(0.14, darkenHex(brandColor, 0.90));
   grad.addColorStop(0.36, brandColor);
-  grad.addColorStop(0.50, brandColor);
-  grad.addColorStop(0.68, brandColor);
-  grad.addColorStop(0.86, darkenHex(brandColor, 0.88));
-  grad.addColorStop(0.94, darkenHex(brandColor, 0.78));
-  grad.addColorStop(1, darkenHex(brandColor, 0.56));
+  grad.addColorStop(0.50, mixHex(brandColor, '#fff6f0', 0.14));
+  grad.addColorStop(0.64, brandColor);
+  grad.addColorStop(0.86, darkenHex(brandColor, 0.90));
+  grad.addColorStop(0.95, darkenHex(brandColor, 0.78));
+  grad.addColorStop(1.00, darkenHex(brandColor, 0.54));
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, w, h);
 
-  // Subtle silk-nylon sheen crown down the middle of the woven strap
-  const sheenGrad = ctx.createLinearGradient(0, 0, w, 0);
-  sheenGrad.addColorStop(0, 'rgba(255, 255, 255, 0)');
-  sheenGrad.addColorStop(0.24, 'rgba(255, 250, 244, 0.04)');
-  sheenGrad.addColorStop(0.45, 'rgba(255, 250, 244, 0.14)');
-  sheenGrad.addColorStop(0.58, 'rgba(255, 250, 244, 0.06)');
-  sheenGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
-  ctx.fillStyle = sheenGrad;
-  ctx.fillRect(0, 0, w, h);
+  // Subtle tonal center grosgrain band for tailored depth (zero noisy text/moiré)
+  const centerGrad = ctx.createLinearGradient(w * 0.28, 0, w * 0.72, 0);
+  centerGrad.addColorStop(0.0, 'rgba(0, 0, 0, 0.08)');
+  centerGrad.addColorStop(0.06, 'rgba(255, 255, 255, 0.06)');
+  centerGrad.addColorStop(0.5, 'rgba(255, 252, 246, 0.08)');
+  centerGrad.addColorStop(0.94, 'rgba(255, 255, 255, 0.06)');
+  centerGrad.addColorStop(1.0, 'rgba(0, 0, 0, 0.08)');
+  ctx.fillStyle = centerGrad;
+  ctx.fillRect(w * 0.28, 0, w * 0.44, h);
 
-  // Herringbone twill jacquard weave baked softly into albedo
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.065)';
-  ctx.lineWidth = 1.6;
-  const bandW = w / 4;
-  ctx.beginPath();
-  for (let y = -bandW; y < h + bandW; y += 9) {
-    for (let b = 0; b < 4; b++) {
-      const x0 = b * bandW;
-      const xm = x0 + bandW * 0.5;
-      const x1 = x0 + bandW;
-      if (b % 2 === 0) {
-        ctx.moveTo(x0, y + 7);
-        ctx.lineTo(x1, y - 5);
-      } else {
-        ctx.moveTo(x0, y - 5);
-        ctx.lineTo(x1, y + 7);
-      }
-      void xm;
-    }
-  }
-  ctx.stroke();
-
-  // Crisp weft micro-ribs for tactile woven depth
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.055)';
-  for (let y = 0; y < h; y += 4) {
-    ctx.fillRect(0, y, w, 1.4);
-  }
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.032)';
-  for (let y = 2; y < h; y += 4) {
-    ctx.fillRect(0, y, w, 1.2);
+  // Ultra-subtle champagne-gold woven selvedge pinstripes echoing the gold hardware
+  const stripePositions = [22, w - 22];
+  for (const sx of stripePositions) {
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.20)';
+    ctx.fillRect(sx - 4, 0, 8, h);
+    ctx.fillStyle = 'rgba(245, 212, 146, 0.72)';
+    ctx.fillRect(sx - 2, 0, 4, h);
   }
 
-  // Slight recessed crease grooves flanking the selvedge stitching
-  for (const gx of [28, w - 28]) {
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.14)';
-    ctx.fillRect(gx - 1.5, 0, 3, h);
+  // Soft fine inner woven trim lines
+  for (const sx of [38, w - 38]) {
+    ctx.fillStyle = 'rgba(255, 248, 236, 0.16)';
+    ctx.fillRect(sx - 1, 0, 2, h);
   }
 
-  // Double-row woven selvedge stitching with thread shadow
-  ctx.lineCap = 'round';
-  for (const sx of [16, 22, w - 22, w - 16]) {
-    ctx.strokeStyle = 'rgba(0, 0, 0, 0.24)';
-    ctx.lineWidth = sx === 22 || sx === w - 22 ? 2.4 : 2.0;
-    ctx.setLineDash([11, 8]);
-    ctx.beginPath();
-    ctx.moveTo(sx + 0.8, 1.2);
-    ctx.lineTo(sx + 0.8, h + 1.2);
-    ctx.stroke();
-
-    ctx.strokeStyle = sx === 22 || sx === w - 22
-      ? 'rgba(255, 248, 232, 0.44)'
-      : 'rgba(255, 248, 232, 0.26)';
-    ctx.lineWidth = sx === 22 || sx === w - 22 ? 2.1 : 1.7;
-    ctx.beginPath();
-    ctx.moveTo(sx, 0);
-    ctx.lineTo(sx, h);
-    ctx.stroke();
-  }
-  ctx.setLineDash([]);
-
-  // Jacquard woven brand wordmark repeating cleanly down the lanyard
-  const word = String(strapWord || 'VANE AUDIO').toUpperCase();
-  ctx.font = '800 34px ui-monospace, SFMono-Regular, Menlo, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  const chars = Array.from(word);
-  const tracking = 5.5;
-  const charWidths = chars.map((ch) => ctx.measureText(ch).width);
-  const totalW = charWidths.reduce((sum, cw) => sum + cw, 0) + tracking * Math.max(0, chars.length - 1);
-
-  for (const cy of [256, 768]) {
-    ctx.save();
-    ctx.translate(w * 0.5, cy);
-    ctx.rotate(Math.PI / 2);
-    let cursor = -totalW * 0.5;
-    for (let i = 0; i < chars.length; i++) {
-      const ch = chars[i];
-      const cw = charWidths[i];
-      const cx = cursor + cw * 0.5;
-      // Subtle under-emboss thread shadow
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.24)';
-      ctx.fillText(ch, cx + 1.2, 1.6);
-      // Warm-white jacquard thread
-      ctx.fillStyle = 'rgba(255, 250, 240, 0.90)';
-      ctx.fillText(ch, cx, 0);
-      cursor += cw + tracking;
-    }
-    ctx.restore();
-  }
-
-  // Subtle woven diamond divider marks between wordmark repeats
-  ctx.fillStyle = 'rgba(255, 246, 224, 0.38)';
-  for (const dy of [0, 512, 1024]) {
-    ctx.save();
-    ctx.translate(w * 0.5, dy);
-    ctx.rotate(Math.PI / 4);
-    ctx.fillRect(-7, -7, 14, 14);
-    ctx.restore();
+  // Quiet fine horizontal silk micro-sheen (imperceptible aliasing at small widths)
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.018)';
+  for (let y = 0; y < h; y += 8) {
+    ctx.fillRect(0, y, w, 2);
   }
   return cv;
 };
@@ -1845,85 +1731,72 @@ const paintSleeveOverlayCanvas = (doc, layout) => {
   roundRectPath(ctx, 1, 1, w - 2, h - 2, outerRad);
   ctx.clip();
 
-  // 1. Subtle crystal tint strictly around the outer acrylic border margin (clear over the card)
+  // 1. Clear icy acrylic thickness border ring (center stays 100% transparent!)
   ctx.save();
   roundRectPath(ctx, 0, 0, w, h, outerRad);
   roundRectPath(ctx, cardX - 2, cardY - 2, cardW + 4, cardH + 4, cardRad + 2);
-  ctx.fillStyle = 'rgba(244, 248, 255, 0.22)';
+  ctx.fillStyle = 'rgba(245, 249, 255, 0.26)';
   ctx.fill('evenodd');
   ctx.restore();
 
-  // 2. Micro-bevel inner recessed shadow hugging the card perimeter so the card reads set-in
-  ctx.save();
-  ctx.strokeStyle = 'rgba(24, 16, 22, 0.20)';
-  ctx.lineWidth = Math.max(4, pxPerUnit * 0.015);
-  roundRectPath(ctx, cardX, cardY, cardW, cardH, cardRad);
-  ctx.stroke();
-
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.90)';
-  ctx.lineWidth = 1.6;
-  roundRectPath(ctx, cardX - 4, cardY - 4, cardW + 8, cardH + 8, cardRad + 4);
-  ctx.stroke();
-  ctx.restore();
-
-  // 3. Crisp optical glass sheen streaks (sharp edges, zero milky fog over card typography)
-  const glare = ctx.createLinearGradient(w * 0.06, 0, w * 0.88, h * 0.68);
-  glare.addColorStop(0.00, 'rgba(255, 255, 255, 0.00)');
-  glare.addColorStop(0.18, 'rgba(255, 255, 255, 0.00)');
-  glare.addColorStop(0.22, 'rgba(255, 255, 255, 0.14)');
-  glare.addColorStop(0.26, 'rgba(255, 255, 255, 0.00)');
-  glare.addColorStop(0.50, 'rgba(255, 255, 255, 0.00)');
-  glare.addColorStop(0.54, 'rgba(255, 255, 255, 0.18)');
-  glare.addColorStop(0.57, 'rgba(255, 255, 255, 0.06)');
-  glare.addColorStop(0.61, 'rgba(255, 255, 255, 0.00)');
-  glare.addColorStop(0.88, 'rgba(240, 248, 255, 0.09)');
-  glare.addColorStop(0.95, 'rgba(255, 255, 255, 0.00)');
-  glare.addColorStop(1.00, 'rgba(255, 255, 255, 0.00)');
-  ctx.fillStyle = glare;
-  ctx.fillRect(0, 0, w, h);
-
-  // Subtle corner lens highlights to pop the 4 acrylic corners at rest
-  const corners = [
-    [w * 0.03, h * 0.025, w * 0.28],
-    [w * 0.97, h * 0.975, w * 0.26],
-  ];
-  for (const [cx, cy, r] of corners) {
-    const glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
-    glow.addColorStop(0, 'rgba(255, 255, 255, 0.22)');
-    glow.addColorStop(0.45, 'rgba(236, 244, 255, 0.04)');
-    glow.addColorStop(1, 'rgba(255, 255, 255, 0)');
-    ctx.fillStyle = glow;
-    ctx.fillRect(0, 0, w, h);
-  }
-
-  // 4. Outer polished glass chamfer lip (white highlight top-left, cool subtle tint bottom-right)
+  // 2. Outer polished glass bevel & hairline edge separation on light grid paper
   const rimGrad = ctx.createLinearGradient(0, 0, w, h);
   rimGrad.addColorStop(0, 'rgba(255, 255, 255, 0.96)');
-  rimGrad.addColorStop(0.35, 'rgba(255, 255, 255, 0.54)');
-  rimGrad.addColorStop(0.65, 'rgba(195, 206, 222, 0.44)');
-  rimGrad.addColorStop(1, 'rgba(255, 255, 255, 0.82)');
+  rimGrad.addColorStop(0.35, 'rgba(255, 255, 255, 0.58)');
+  rimGrad.addColorStop(0.68, 'rgba(195, 206, 224, 0.44)');
+  rimGrad.addColorStop(1, 'rgba(255, 255, 255, 0.86)');
   ctx.strokeStyle = rimGrad;
   ctx.lineWidth = Math.max(5, pxPerUnit * 0.022);
   roundRectPath(ctx, 2.5, 2.5, w - 5, h - 5, outerRad - 2);
   ctx.stroke();
 
-  // Crisp hairline dark outer edge so the clear sleeve separates cleanly on light grid paper
-  ctx.strokeStyle = 'rgba(34, 24, 32, 0.18)';
+  ctx.strokeStyle = 'rgba(34, 24, 34, 0.17)';
   ctx.lineWidth = 2;
   roundRectPath(ctx, 1, 1, w - 2, h - 2, outerRad - 0.5);
   ctx.stroke();
 
-  // 5. Acrylic punch-slot refraction lip matching layout.slot
+  // 3. Diagonal optical glass glint ONLY along the outer acrylic frame margin
+  const glare = ctx.createLinearGradient(w * 0.02, 0, w * 0.98, h * 0.72);
+  glare.addColorStop(0.00, 'rgba(255, 255, 255, 0.00)');
+  glare.addColorStop(0.18, 'rgba(255, 255, 255, 0.34)');
+  glare.addColorStop(0.32, 'rgba(255, 255, 255, 0.00)');
+  glare.addColorStop(0.54, 'rgba(255, 255, 255, 0.38)');
+  glare.addColorStop(0.64, 'rgba(255, 255, 255, 0.00)');
+  glare.addColorStop(0.88, 'rgba(238, 246, 255, 0.28)');
+  glare.addColorStop(1.00, 'rgba(255, 255, 255, 0.00)');
+  ctx.fillStyle = glare;
+  ctx.fillRect(0, 0, w, h);
+
+  // 4. Micro-bevel recessed step right around the card edge
+  ctx.strokeStyle = 'rgba(24, 16, 24, 0.19)';
+  ctx.lineWidth = Math.max(4, pxPerUnit * 0.015);
+  roundRectPath(ctx, cardX - 0.5, cardY - 0.5, cardW + 1, cardH + 1, cardRad + 0.5);
+  ctx.stroke();
+
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+  ctx.lineWidth = 1.6;
+  roundRectPath(ctx, cardX - 4, cardY - 4, cardW + 8, cardH + 8, cardRad + 4);
+  ctx.stroke();
+
+  // 5. Cut out the ENTIRE inner card face so typography, cover, and lyrics stay 100% razor-sharp!
+  ctx.save();
+  ctx.globalCompositeOperation = 'destination-out';
+  ctx.fillStyle = '#000';
+  roundRectPath(ctx, cardX + 1.5, cardY + 1.5, cardW - 3, cardH - 3, Math.max(2, cardRad - 1.5));
+  ctx.fill();
+  ctx.restore();
+
+  // 6. Subtle top punch-slot acrylic refraction lip (sits outside all card text)
   const slotW = layout.slot.width * pxPerUnit;
   const slotH = layout.slot.height * pxPerUnit;
   const slotX = (w - slotW) * 0.5;
   const slotY = h * 0.5 - layout.slot.y * pxPerUnit - slotH * 0.5;
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.88)';
-  ctx.lineWidth = 3.2;
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+  ctx.lineWidth = 2.6;
   roundRectPath(ctx, slotX - 2, slotY - 2, slotW + 4, slotH + 4, (slotH + 4) * 0.5);
   ctx.stroke();
-  ctx.strokeStyle = 'rgba(42, 34, 40, 0.16)';
-  ctx.lineWidth = 1.4;
+  ctx.strokeStyle = 'rgba(38, 28, 36, 0.14)';
+  ctx.lineWidth = 1.2;
   roundRectPath(ctx, slotX - 4, slotY - 4, slotW + 8, slotH + 8, (slotH + 8) * 0.5);
   ctx.stroke();
 
@@ -1983,9 +1856,9 @@ const createClampClipGeometry = (THREE, width, height, radius, depth, bevel) => 
 
 const buildStudioEnvironment = (THREE, renderer) => {
   const envScene = new THREE.Scene();
-  // Warm-neutral luminous studio dome so flat front-facing gold/silver clamps reflect
-  // bright satin metal instead of a dark charcoal void.
-  envScene.background = new THREE.Color(0x9a9590);
+  // Smooth luminous warm-neutral softbox studio producing sleek mirror-satin gold reflections
+  // (matching Settings owner pass gold with zero dark void and zero horizontal stripe bar).
+  envScene.background = new THREE.Color(0xc2bbb2);
   const addLightPanel = (color, pos, scale, rot = [0, 0, 0]) => {
     const geom = new THREE.BoxGeometry(1, 1, 1);
     const mat = new THREE.MeshBasicMaterial({ color });
@@ -1995,23 +1868,21 @@ const buildStudioEnvironment = (THREE, renderer) => {
     mesh.rotation.set(rot[0], rot[1], rot[2]);
     envScene.add(mesh);
   };
-  // Front softbox bands + narrow horizon contrast bar for crisp brushed champagne-gold sheen
-  addLightPanel(0xfffdf6, [0, 2.4, 7.0], [11.5, 2.8, 0.25]);
-  addLightPanel(0x696159, [0, 0.15, 7.2], [12.0, 0.72, 0.25]);
-  addLightPanel(0xfff4e2, [0, -2.1, 6.8], [10.5, 2.6, 0.25]);
-  // Perimeter studio reflectors for bevels, split ring, and acrylic sleeve rim
-  addLightPanel(0xffffff, [0, 7, 3.5], [10, 0.45, 6]);
-  addLightPanel(0xfff6e8, [-6.5, 2.2, 4.5], [0.3, 7, 5]);
-  addLightPanel(0xf0f5ff, [6.5, -0.5, 4], [0.3, 6.5, 5]);
-  addLightPanel(0xffffff, [0, 5.2, -4.5], [8, 0.4, 3.5]);
-  addLightPanel(0xfff4ea, [0, -6.5, 5.5], [9, 0.4, 5]);
+  addLightPanel(0xffffff, [-2.2, 3.2, 6.8], [8.5, 3.8, 0.25]);
+  addLightPanel(0xfff4df, [3.0, -1.8, 6.5], [7.5, 3.2, 0.25]);
+  addLightPanel(0x8e867c, [0.4, 0.0, 7.2], [11.0, 1.1, 0.25]);
+  addLightPanel(0xffffff, [0, 7, 3.5], [10, 0.5, 6]);
+  addLightPanel(0xfff8ec, [-6.5, 2.2, 4.5], [0.35, 7, 5]);
+  addLightPanel(0xf0f5ff, [6.5, -0.5, 4], [0.35, 6.5, 5]);
+  addLightPanel(0xffffff, [0, 5.2, -4.5], [8, 0.45, 3.5]);
+  addLightPanel(0xfff4ea, [0, -6.5, 5.5], [9, 0.45, 5]);
   addLightPanel(0xf5eff3, [0, 0.5, -7], [11, 9, 0.25]);
   addLightPanel(0xffe7d4, [-4.2, -4.2, 6], [3.5, 2.5, 0.25]);
   addLightPanel(0xffffff, [4.2, 4.8, 5.5], [3.5, 2.8, 0.25]);
 
   const pmrem = new THREE.PMREMGenerator(renderer);
   pmrem.compileEquirectangularShader();
-  const envRT = pmrem.fromScene(envScene, 0.03);
+  const envRT = pmrem.fromScene(envScene, 0.06);
   envScene.traverse((obj) => {
     if (obj.isMesh) {
       obj.geometry.dispose();
@@ -2158,7 +2029,6 @@ export async function mountLanyard(container, initialOptions = {}) {
       const maxAniso = Math.min(4, renderer.capabilities.getMaxAnisotropy?.() || 1);
       const grainNormal = createGrainNormalTexture(THREE);
       const wovenNormal = createWovenNormalTexture(THREE);
-      const brushedNormal = createBrushedMetalNormalTexture(THREE);
       const makeFaceTex = (cv) => {
         const tex = new THREE.CanvasTexture(cv);
         tex.colorSpace = THREE.SRGBColorSpace;
@@ -2188,48 +2058,39 @@ export async function mountLanyard(container, initialOptions = {}) {
         envMapIntensity: 0.85,
       });
       const metalMat = new THREE.MeshStandardMaterial({
-        color: 0xe6b85e,
-        normalMap: brushedNormal,
-        normalScale: new THREE.Vector2(0.28, 0.28),
-        metalness: 0.96,
-        roughness: 0.22,
-        envMapIntensity: 1.48,
-      });
-      const metalTrimMat = new THREE.MeshStandardMaterial({
-        color: 0xc29038,
-        metalness: 0.94,
-        roughness: 0.34,
-        envMapIntensity: 1.25,
+        color: 0xd8a24a,
+        metalness: 1.0,
+        roughness: 0.16,
+        envMapIntensity: 1.38,
       });
       const strapMat = new THREE.MeshPhysicalMaterial({
         color: 0xffffff,
         normalMap: wovenNormal,
-        normalScale: new THREE.Vector2(1.05, 1.05),
-        roughness: 0.72,
-        metalness: 0.01,
-        sheen: 0.36,
-        sheenRoughness: 0.58,
-        sheenColor: new THREE.Color(0x88383d),
-        envMapIntensity: 0.18,
+        normalScale: new THREE.Vector2(0.08, 0.14),
+        roughness: 0.48,
+        metalness: 0.02,
+        sheen: 0.45,
+        sheenRoughness: 0.42,
+        sheenColor: new THREE.Color(0x9a464b),
+        envMapIntensity: 0.22,
         side: THREE.DoubleSide,
       });
       const sleeveRimMat = new THREE.MeshPhysicalMaterial({
         color: 0xffffff,
         transparent: true,
-        opacity: 0.40,
-        roughness: 0.09,
+        opacity: 0.42,
+        roughness: 0.06,
         metalness: 0.08,
         clearcoat: 1.0,
         clearcoatRoughness: 0.03,
-        envMapIntensity: 1.35,
+        envMapIntensity: 1.25,
         depthWrite: false,
       });
-      // Optically clear pane: MeshBasicMaterial eliminates milky environment haze over the
-      // inner card artwork & obsidian back while keeping crisp bevel rim & specular streaks.
+      // Optically clear outer margin overlay (interior punched out 100% transparent).
       const sleeveFaceMat = new THREE.MeshBasicMaterial({
         color: 0xffffff,
         transparent: true,
-        opacity: 0.96,
+        opacity: 0.98,
         depthWrite: false,
         polygonOffset: true,
         polygonOffsetFactor: -2,
@@ -2246,12 +2107,12 @@ export async function mountLanyard(container, initialOptions = {}) {
           map: frontTex,
           emissive: 0xffffff,
           emissiveMap: frontTex,
-          emissiveIntensity: 0.06,
-          roughness: 0.28,
+          emissiveIntensity: 0.22,
+          roughness: 0.22,
           metalness: 0.02,
-          clearcoat: 0.55,
-          clearcoatRoughness: 0.12,
-          envMapIntensity: 0.16,
+          clearcoat: 0.85,
+          clearcoatRoughness: 0.08,
+          envMapIntensity: 0.20,
           polygonOffset: true,
           polygonOffsetFactor: -1,
         });
@@ -2261,11 +2122,11 @@ export async function mountLanyard(container, initialOptions = {}) {
           map: backTex,
           normalMap: grainNormal,
           normalScale: new THREE.Vector2(0.05, 0.05),
-          roughness: 0.42,
+          roughness: 0.38,
           metalness: 0.04,
-          clearcoat: 0.55,
-          clearcoatRoughness: 0.12,
-          envMapIntensity: 0.18,
+          clearcoat: 0.78,
+          clearcoatRoughness: 0.08,
+          envMapIntensity: 0.20,
           polygonOffset: true,
           polygonOffsetFactor: -1,
         });
@@ -2308,23 +2169,19 @@ export async function mountLanyard(container, initialOptions = {}) {
       const shadowMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), shadowMat);
       shadowMesh.renderOrder = -1;
 
-      const ringMesh = new THREE.Mesh(new THREE.TorusGeometry(0.089, 0.0138, 20, 48), metalMat);
+      const ringMesh = new THREE.Mesh(new THREE.TorusGeometry(0.088, 0.0128, 24, 56), metalMat);
       ringMesh.rotation.set(0.08, Math.PI * 0.5 - 0.22, 0.04);
       ringMesh.renderOrder = 3;
 
       const clampPivot = new THREE.Group();
-      const collarMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.062, 18), metalMat);
+      const collarMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.052, 20), metalMat);
       collarMesh.rotation.z = Math.PI * 0.5;
       collarMesh.position.set(0, 0.008, 0);
-      const neckMesh = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.042, 0.038), metalMat);
-      neckMesh.position.set(0, 0.028, 0);
+      const neckMesh = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.036, 0.034), metalMat);
+      neckMesh.position.set(0, 0.026, 0);
       const clampMesh = new THREE.Mesh(new THREE.BufferGeometry(), metalMat);
       clampMesh.position.set(0, 0.095, 0);
-      const clampBandTop = new THREE.Mesh(new THREE.BoxGeometry(1, 0.008, 0.056), metalTrimMat);
-      clampBandTop.position.set(0, 0.128, 0);
-      const clampBandBot = new THREE.Mesh(new THREE.BoxGeometry(1, 0.007, 0.056), metalTrimMat);
-      clampBandBot.position.set(0, 0.058, 0);
-      clampPivot.add(collarMesh, neckMesh, clampMesh, clampBandTop, clampBandBot);
+      clampPivot.add(collarMesh, neckMesh, clampMesh);
       cardGroup.add(bodyMesh, frontMesh, backMesh, sleeveRimMesh, sleeveFrontMesh, sleeveBackMesh, ringMesh, clampPivot);
 
       const STRAP_SEGMENTS = 44;
@@ -2407,11 +2264,9 @@ export async function mountLanyard(container, initialOptions = {}) {
         backTex,
         grainNormal,
         wovenNormal,
-        brushedNormal,
         foilUniforms,
         bodyMat,
         metalMat,
-        metalTrimMat,
         strapMat,
         sleeveRimMat,
         sleeveFaceMat,
@@ -2437,8 +2292,6 @@ export async function mountLanyard(container, initialOptions = {}) {
         ringMesh,
         clampPivot,
         clampMesh,
-        clampBandTop,
-        clampBandBot,
         strapMesh,
         strapGeom,
         strapPos,
@@ -2492,12 +2345,9 @@ export async function mountLanyard(container, initialOptions = {}) {
           collarMesh.geometry?.dispose();
           neckMesh.geometry?.dispose();
           clampMesh.geometry?.dispose();
-          clampBandTop.geometry?.dispose();
-          clampBandBot.geometry?.dispose();
           strapGeom.dispose();
           bodyMat.dispose();
           metalMat.dispose();
-          metalTrimMat.dispose();
           strapMat.dispose();
           sleeveRimMat.dispose();
           sleeveFaceMat.dispose();
@@ -2513,7 +2363,6 @@ export async function mountLanyard(container, initialOptions = {}) {
           backTex.dispose();
           grainNormal.dispose();
           wovenNormal.dispose();
-          brushedNormal.dispose();
           envRT.dispose();
           renderer.dispose();
         },
@@ -2809,7 +2658,7 @@ export async function mountLanyard(container, initialOptions = {}) {
       gl.shadowMesh.scale.set(sleeveW * 1.38, sleeveH * 1.34, 1);
 
       const clampW = STRAP_WIDTH * clamp(settings.strapWidth, 0.4, 2) * 1.06;
-      const clampGeom = createClampClipGeometry(THREE, clampW, 0.132, 0.024, 0.032, 0.012);
+      const clampGeom = createClampClipGeometry(THREE, clampW, 0.132, 0.024, 0.028, 0.011);
 
       gl.bodyMesh.geometry.dispose();
       gl.bodyMesh.geometry = bodyGeom;
@@ -2825,8 +2674,6 @@ export async function mountLanyard(container, initialOptions = {}) {
       gl.sleeveBackMesh.geometry = sleeveBackGeom;
       gl.clampMesh.geometry.dispose();
       gl.clampMesh.geometry = clampGeom;
-      gl.clampBandTop.scale.set(clampW + 0.006, 1, 1);
-      gl.clampBandBot.scale.set(clampW + 0.004, 1, 1);
 
       const faceZ = THICKNESS * 0.5 + BEVEL + 0.0008;
       const sleeveZ = SLEEVE_THICKNESS * 0.5 + SLEEVE_BEVEL + 0.0012;
@@ -2844,8 +2691,7 @@ export async function mountLanyard(container, initialOptions = {}) {
     if (gl.matKey !== mKey) {
       gl.matKey = mKey;
       gl.metalMat.color.set(metalLook.color);
-      gl.metalTrimMat.color.set(darkenHex(metalLook.mid, 0.84));
-      gl.strapMat.sheenColor.set(darkenHex(mixHex(brandColor, '#ffffff', 0.22), 0.9));
+      gl.strapMat.sheenColor.set(mixHex(brandColor, '#fff4ee', 0.25));
 
       const sKey = `${brandColor}|${strapWord}`;
       if (gl.strapTexKey !== sKey) {

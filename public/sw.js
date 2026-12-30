@@ -1,6 +1,6 @@
-// build: lanyard-mingpai-v192
+// build: lanyard-mingpai-v193
 /**
- * sw.js — Fast zero-flash PWA reopen + atomic versioned deploys (v192).
+ * sw.js — Fast zero-flash PWA reopen + atomic versioned deploys (v193).
  *
  * Strategy:
  *   - Navigations (`/`, `/?source=pwa`, invite links): Stale-While-Revalidate against
@@ -17,10 +17,10 @@
  *   - Other /api/* routes: Never cached (audio uses Range requests).
  */
 
-const CACHE = 'vplayer-runtime-v192';
+const CACHE = 'vplayer-runtime-v193';
 const COVER_CACHE = 'vplayer-covers-v4';
 const MAX_COVER_ENTRIES = 240;
-const BUILD_TAG = 'v192';
+const BUILD_TAG = 'v193';
 const SHELL = [
   '/',
   '/styles/vane.css',
