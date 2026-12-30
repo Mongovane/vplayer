@@ -4982,8 +4982,8 @@ function syncMainStagePass() {
         backImage: coverUrl,
         finish: activePassFinish,
         strapColor: meta.themeColor,
-        metal: 'silver',
-        size: 0.76,
+        metal: 'gold',
+        size: 0.74,
         strapLength: 0.25,
         transparentStage: true,
         cardMeta: meta,
@@ -9113,7 +9113,7 @@ async function boot() {
       inkFluid?.setGlyphLines?.(isDesk ? ['VA', 'NE'] : null);
     }
   }, { passive: true });
-  const APP_BUILD_VER = 'V191';
+  const APP_BUILD_VER = 'V192';
   const verBadgeEarly = document.querySelector('#settingsScrim .vr');
   if (verBadgeEarly) {
     verBadgeEarly.textContent = `VANE · ${APP_BUILD_VER}`;
@@ -9341,7 +9341,7 @@ async function boot() {
       if (ctrlUrl.includes(`v=${APP_BUILD_VER.toLowerCase()}`)) return;
       markUpdateReady();
     });
-    navigator.serviceWorker.register('/sw.js?v=v191', { updateViaCache: 'none' }).then((reg) => {
+    navigator.serviceWorker.register('/sw.js?v=v192', { updateViaCache: 'none' }).then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
   }
